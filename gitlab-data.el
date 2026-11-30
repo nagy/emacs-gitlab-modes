@@ -4,7 +4,6 @@
 
 ;; Author: Daniel Nagy
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "30.1"))
 ;; Keywords: tools, convenience
 ;; URL: https://github.com/nagy/emacs-gitlab-modes
 
