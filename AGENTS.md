@@ -39,14 +39,26 @@ the design of its own layer.
 - `gitlab-xref.el`: optional xref backend.
 - `test/`: `*-test.el` suites, `mock-glab`, the helper library and
   `fixtures/`.
-- `flake.nix`: package, checks, dev shell, treefmt.
+- `flake.nix`: the `nagy.emacs` configuration of `github:nagy/common`,
+  which supplies `melpaBuild`, the ERT run in the package's check phase,
+  the lint gate and the dev shell.  It restates nothing about the
+  package: name, version, description, licence, homepage and
+  maintainers come from the header of `gitlab-modes.el`, and the glab
+  store path from the `;; NIX-EMACS-PROGRAM:` annotation above
+  `gitlab-program`.
 
 ## Build and test
 
-- `nix flake check`: the gate.  Run it before a commit.
-- `nix build`: the package.
+- `nix flake check`: the gate.  Run it before a commit.  It builds
+  `checks.gitlab-modes` (the package, whose `doCheck` runs
+  `test/*-test.el`), `checks.lint` (package-lint and checkdoc over the
+  package and its tests) and `checks.treefmt`, and `checks.default`
+  carries the same package.
+- `nix build`: the package only; its check phase still runs the ERT
+  suite.
 - `nix develop -c emacs`: fast loop.  The shell carries evil, magit,
-  magit-section, glab and git.
+  magit-section, glab and git, so a fixture keeps its portable
+  `#!/usr/bin/env bash` line and the suite still runs.
 - `nix fmt`: nixfmt through treefmt.  Never run nixfmt directly.
 
 ## Architecture
@@ -132,8 +144,23 @@ library.  Each one registers itself at its own load.
   them with `declare-function`, and build no diff, commit or log
   buffer of their own.  Evil stays optional: `Package-Requires` names
   neither evil nor Magit.
-- A new build input becomes a named argument of `gitlabModes` in
-  `flake.nix`.
+- A dependency goes to the `nagy.emacs` option that matches its role:
+  `packageRequires` for what `Package-Requires` declares
+  (magit-section), `buildRequires` for a layer the build and the suite
+  compile but no user installs (evil), `checkInputs` for a program or
+  setup hook the check phase needs (git, a writable home),
+  `devShell.extraPackages` for an optional provider only a human loads
+  (Magit).
+- Metadata belongs in the header of `gitlab-modes.el`, not in
+  `flake.nix`.  Keep `Version:`, the `;;; gitlab-modes.el --- <summary>`
+  line, `URL:`, `Author:`, `Maintainer:` and the SPDX line accurate:
+  the build reads them and stops evaluation when one it needs is
+  missing or maps to no nixpkgs maintainer.
+- A program name held by a defcustom is pinned with the annotation,
+  never with a `substituteInPlace` in `flake.nix`.  Write the defcustom
+  directly under the annotation, and spell the marker in no other `.el`
+  file: the build reads every line of every `.el` under `src` and stops
+  on the first other occurrence.
 
 ## Conventions
 
@@ -146,6 +173,12 @@ library.  Each one registers itself at its own load.
   nothing.
 - Declare a function of another file with `declare-function` when the
   file does not require it.
+- Only `gitlab-modes.el` carries a `Package-Requires` header.  A copy in
+  a secondary file has no effect once the package installs, and the lint
+  gate reports it as an error.
+- A dependency that package-lint cannot resolve from ELPA, and
+  therefore reports as not installable, needs a stub entry in
+  `lint.extraEval` in `flake.nix`.  magit-section is the case here.
 - An interactive entry point carries a `;;;###autoload` cookie.
 - A display mode passes `:interactive nil`.  A command that works in
   one mode names it in the `interactive` form, as
@@ -170,6 +203,11 @@ library.  Each one registers itself at its own load.
   and the flake globs the tree.
 - The suite runs offline.  `test/mock-glab` answers from
   `test/fixtures`, and no test opens a network connection.
+- `test/mock-glab` keeps its `#!/usr/bin/env bash` line: it has to run
+  from a checkout, and the shared check phase patches the shebang of
+  the copied test tree, because a build sandbox has no `/usr/bin/env`.
+  An interpreter the shell does not carry would need a `checkInputs`
+  entry.
 - A new command and a changed behavior ship an ERT test.
   `gitlab-test-with-root` renders a section tree without the fetch
   pipeline.
@@ -207,5 +245,6 @@ library.  Each one registers itself at its own load.
   the body.
 - Keep a generated file out of git.  `*.elc`, `*.eln`, `result*` and
   the ELPA directory stay ignored.
-- Bump no version by hand.  The flake derives it from the commit date
-  and passes it to `gitlabModes`.
+- Bump no version by hand.  The `Version:` header of
+  `gitlab-modes.el` holds the next release number, and the build
+  appends `-unstable-<date of the last commit>` to it.

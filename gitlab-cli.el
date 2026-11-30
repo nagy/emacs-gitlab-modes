@@ -4,7 +4,6 @@
 
 ;; Author: Daniel Nagy
 ;; Version: 0.1.0
-;; Package-Requires: ((emacs "30.1"))
 ;; Keywords: tools, convenience
 ;; URL: https://github.com/nagy/emacs-gitlab-modes
 
@@ -32,10 +31,11 @@
 ;; point serves display buffers.  The stream entry point serves a
 ;; live job log.
 ;;
-;; The Nix build substitutes the default value of `gitlab-program'
-;; with the store path of the nixpkgs glab package, so the installed
-;; package needs nothing on PATH.  Users who run the source tree set
-;; the variable themselves.
+;; The Nix build replaces the default value of `gitlab-program' with
+;; the store path of the nixpkgs glab package, so the installed package
+;; needs nothing on PATH.  The pin lives in the annotation right above
+;; the defcustom.  Users who run the source tree set the variable
+;; themselves.
 ;;
 ;; Commands run with GLAB_NO_PROMPT=1: a prompt would wait forever in
 ;; a batch Emacs or in an asynchronous process.  Set `gitlab-repository'
@@ -70,10 +70,11 @@
 (require 'url-util)
 (require 'gitlab-error)
 
+;; NIX-EMACS-PROGRAM: gitlab-program glab
 (defcustom gitlab-program "glab"
   "Program that talks to GitLab.
 The default is the glab command line program.  The Nix build
-substitutes its store path, so an installed package works without
+replaces its store path, so an installed package works without
 the program on PATH."
   :type 'string
   :group 'gitlab)

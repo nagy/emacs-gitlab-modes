@@ -1,5 +1,20 @@
 {
   "nodes": {
+    "common": {
+      "locked": {
+        "lastModified": 1796074857,
+        "narHash": "sha256-sX2QA03aHy27gPVFIHaizTuCDsjQVvEMsQT7aoptEzQ=",
+        "owner": "nagy",
+        "repo": "common",
+        "rev": "6c52c7022920663c1c1cfd541eec5fcc47282087",
+        "type": "github"
+      },
+      "original": {
+        "owner": "nagy",
+        "repo": "common",
+        "type": "github"
+      }
+    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": "nixpkgs-lib"
@@ -51,6 +66,7 @@
     },
     "root": {
       "inputs": {
+        "common": "common",
         "flake-parts": "flake-parts",
         "nixpkgs": "nixpkgs",
         "treefmt-nix": "treefmt-nix"

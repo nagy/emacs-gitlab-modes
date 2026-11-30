@@ -822,11 +822,18 @@ project form when the project is known.
 
 * Nix
 
+=flake.nix= is a =nagy.emacs= configuration of =github:nagy/common=,
+which supplies =melpaBuild=, the ERT run in the package's check phase, the
+lint gate and the development shell.  Name, version, description,
+licence, homepage and maintainers come from the header of
+=gitlab-modes.el=, and the store path of =glab= from the
+=NIX-EMACS-PROGRAM= annotation above =gitlab-program=.
+
 #+begin_src sh
 nix build          # package; its check phase runs the tests
 nix flake check    # package, package-lint, checkdoc, treefmt
 nix fmt            # nixfmt via treefmt
-nix develop        # emacs with evil, magit-section, and glab
+nix develop        # emacs with evil, magit, magit-section and glab
 #+end_src
 
 * Tests
