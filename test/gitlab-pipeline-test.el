@@ -1009,6 +1009,35 @@ no buffer text and a long trace costs it nothing."
                          gitlab-job-log--mode-line-cache)))
       (kill-buffer buffer))))
 
+(ert-deftest gitlab-pipeline-job-log-region-end-follows-the-selection ()
+  "The region span reads the end that the display layer names.
+An evil linewise selection reaches into the line behind its last row,
+and the line end there belongs to that row alone.  The span reads the
+end of the display layer, so it stops at the last selected line."
+  (let ((buffer
+         (gitlab-pipeline-tests--job-log-with-trace
+          (concat "2026-10-30T20:59:37.000Z 00O one\n"
+                  "2026-10-30T20:59:40.000Z 00O two\n"
+                  "2026-10-30T20:59:41.000Z 00O three\n"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          ;; A selection of the two newer lines, whose region ends at
+          ;; the beginning of the third one.
+          (set-mark (point-min))
+          (goto-char (point-min))
+          (forward-line 2)
+          (activate-mark)
+          (should (equal '(3 . 4.0) (gitlab-job-log--region-span)))
+          (setq-local gitlab--selection-end-function
+                      (lambda ()
+                        (save-excursion
+                          (goto-char (region-end))
+                          (when (and (bolp) (not (bobp)))
+                            (backward-char))
+                          (line-end-position))))
+          (should (equal '(2 . 3.0) (gitlab-job-log--region-span))))
+      (kill-buffer buffer))))
+
 (ert-deftest gitlab-pipeline-job-log-stream-skips-region-scan ()
   "A trace chunk does not rescan an active region.
 The span of a selection cannot change while the output lands

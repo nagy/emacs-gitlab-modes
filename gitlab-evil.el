@@ -48,6 +48,14 @@
 ;; key keeps the GitLab behaviour on the new key.  A key with no evil
 ;; command, such as gr, stays a plain key binding.
 ;;
+;; Evil expands a linewise selection to its whole lines before a
+;; command runs, but it leaves out the expansion for a command that
+;; keeps the visual state, and a remapped key reaches the GitLab
+;; command under the name of the evil command.  The region of such a
+;; command stops at the beginning of the last selected line, so the
+;; display layer reads the selection end through
+;; `gitlab-evil--selection-end', which reaches the end of that line.
+;;
 ;; Detail buffers: RET opens the pipeline, merge request, work item,
 ;; web page or commit at point; o opens it in another window; TAB
 ;; folds the section at point; q quits the window; gr, r and R
@@ -81,6 +89,8 @@
 (require 'gitlab-pipeline)
 
 (declare-function evil-define-minor-mode-key "evil" (state mode key def))
+(declare-function evil-visual-state-p "evil" ())
+(declare-function evil-visual-type "evil" (&optional selection))
 (declare-function gitlab-export-json "gitlab-export" ())
 (declare-function magit-section-toggle "magit-section" (section))
 (declare-function magit-section-show "magit-section" (section))
@@ -91,6 +101,7 @@
 (declare-function magit-current-section "magit-section" ())
 (defvar magit-root-section)
 (defvar evil-fold-list)
+(defvar evil-visual-end)
 
 ;; Evil defines `evil-define-minor-mode-key' before it provides its
 ;; feature, and `evil-after-load-hook' runs between the two, so a plain
@@ -178,6 +189,39 @@ A key is a key string, or a `[remap COMMAND]' vector for a command
 that evil already binds.  The `zc', `zo' and `za' fold keys reach
 the sections through `evil-fold-list' and `outline-minor-mode'.")
 
+;;; Selection
+
+(defun gitlab-evil--selection-end ()
+  "Return the end of the selection of the current buffer.
+A linewise visual selection covers whole lines, but the region that
+evil hands a command stops at the beginning of the last selected line.
+`evil-visual-end' names the beginning of the line behind the
+selection, so the line before that position ends the selection.  Every
+other selection answers `region-end'."
+  (if (and (evil-visual-state-p)
+           (eq (evil-visual-type) 'line)
+           evil-visual-end)
+      (save-excursion
+        (goto-char evil-visual-end)
+        (when (and (bolp) (not (bobp)))
+          (backward-char))
+        (line-end-position))
+    (region-end)))
+
+(defun gitlab-evil--install-selection-end ()
+  "Make the display layer read the selection end of the current buffer.
+A GitLab display buffer reads the selection through
+`gitlab-evil--selection-end', so a linewise visual selection covers
+its last line.  Every other buffer keeps the plain region."
+  (setq-local gitlab--selection-end-function
+              (when (derived-mode-p 'gitlab-list-mode
+                                    'gitlab-detail-mode
+                                    'gitlab-job-log-mode)
+                #'gitlab-evil--selection-end)))
+
+(add-hook 'after-change-major-mode-hook
+          #'gitlab-evil--install-selection-end)
+
 ;;; Local minor modes
 
 (define-minor-mode gitlab-evil-detail-mode
@@ -250,10 +294,13 @@ function of the list buffer."
         (forward-line 1)))
     (nreverse ids)))
 
-(defun gitlab-evil-list-copy-ids (start end)
-  "Copy the IDs of the selected list rows between START and END."
-  (interactive "r" gitlab-list-mode)
-  (let ((ids (gitlab-evil--ids-between start end)))
+(defun gitlab-evil-list-copy-ids ()
+  "Copy the IDs of the selected list rows.
+A linewise visual selection copies every row that it covers, the last
+one included."
+  (interactive nil gitlab-list-mode)
+  (let ((ids (gitlab-evil--ids-between (region-beginning)
+                                       (gitlab-evil--selection-end))))
     (if ids
         (progn
           (kill-new (mapconcat #'identity ids "\n"))
@@ -264,6 +311,7 @@ function of the list buffer."
 
 (defun gitlab-evil--maybe-enable ()
   "Enable the matching local evil mode in the current buffer."
+  (gitlab-evil--install-selection-end)
   (cond
    ((derived-mode-p 'gitlab-pipeline-mode)
     (gitlab-evil-detail-mode 1))

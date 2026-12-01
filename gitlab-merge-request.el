@@ -496,7 +496,7 @@ its commits.  Return nil without an active region or without a
 commit row."
   (when (use-region-p)
     (save-excursion
-      (let ((end (region-end))
+      (let ((end (gitlab--selection-end))
             (rows nil))
         (goto-char (region-beginning))
         (beginning-of-line)
@@ -839,7 +839,7 @@ without the `gitlab-commit-sha' property contributes nothing.
 Return nil without an active region or without a commit line."
   (when (use-region-p)
     (save-excursion
-      (let ((end (region-end))
+      (let ((end (gitlab--selection-end))
             (commits nil))
         (goto-char (region-beginning))
         (beginning-of-line)

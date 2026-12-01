@@ -276,6 +276,96 @@ around the command, because `execute-kbd-macro' skips them."
                    (buffer-substring-no-properties (region-beginning)
                                                    (region-end))))))
 
+(ert-deftest gitlab-evil-selection-end-reaches-the-last-line ()
+  "A linewise selection ends at the end of its last line.
+Evil expands a linewise selection before most commands run, but it
+leaves out that expansion for a command that keeps the visual state,
+and a remapped key runs the GitLab command under the name of the evil
+command.  The region of such a command stops at the beginning of the
+last selected line, so the selection end reads the end of that line.
+The test drives the hooks that Emacs runs, because
+`execute-kbd-macro' skips them."
+  (with-temp-buffer
+    (insert "one\ntwo\nthree\nfour\n")
+    (evil-local-mode 1)
+    (evil-normal-state)
+    (goto-char (point-min))
+    (evil-visual-line)
+    (dotimes (_ 2)
+      (evil-next-line)
+      (evil-visual-post-command 'evil-next-line))
+    ;; The region of a remapped command covers the selected lines but
+    ;; stops at the beginning of the last one.
+    (should-not evil-visual-region-expanded)
+    (should (equal "one\ntwo\n"
+                   (buffer-substring-no-properties (region-beginning)
+                                                   (region-end))))
+    (should (equal "one\ntwo\nthree"
+                   (buffer-substring-no-properties
+                    (region-beginning) (gitlab-evil--selection-end))))
+    ;; An expanded selection answers the same end.
+    (let ((this-command 'gitlab-list-open))
+      (run-hooks 'pre-command-hook))
+    (should (equal "one\ntwo\nthree\n"
+                   (buffer-substring-no-properties (region-beginning)
+                                                   (region-end))))
+    (should (equal "one\ntwo\nthree"
+                   (buffer-substring-no-properties
+                    (region-beginning) (gitlab-evil--selection-end))))))
+
+(ert-deftest gitlab-evil-selection-end-reads-a-char-selection ()
+  "A character selection keeps the end of its region."
+  (with-temp-buffer
+    (insert "one\ntwo\nthree\n")
+    (evil-local-mode 1)
+    (evil-normal-state)
+    (goto-char (point-min))
+    (evil-visual-char)
+    (evil-next-line)
+    (evil-visual-post-command 'evil-next-line)
+    (should (equal (region-end) (gitlab-evil--selection-end)))))
+
+(ert-deftest gitlab-evil-list-copy-ids-linewise-selection ()
+  "A linewise selection copies its last row too.
+The display layer reads the selection end, so the row that begins at
+`region-end' counts as selected."
+  (gitlab-test-with-environment
+   (with-temp-buffer
+     (gitlab-list-mode)
+     (should (eq gitlab--selection-end-function
+                 #'gitlab-evil--selection-end))
+     (setq-local tabulated-list-format [("ID" 6 t)])
+     (setq-local tabulated-list-entries '(("1" ["one"])
+                                          ("2" ["two"])
+                                          ("3" ["three"])))
+     (tabulated-list-print)
+     (evil-local-mode 1)
+     (evil-normal-state)
+     (goto-char (point-min))
+     (evil-visual-line)
+     (dotimes (_ 2)
+       (evil-next-line)
+       (evil-visual-post-command 'evil-next-line))
+     (let (copied)
+       (cl-letf (((symbol-function 'kill-new)
+                  (lambda (text &rest _) (setq copied text))))
+         (gitlab-evil-list-copy-ids))
+       (should (equal "1\n2\n3" copied))))))
+
+(ert-deftest gitlab-evil-selection-end-install ()
+  "The mode hook installs the selection end of a display buffer alone.
+A buffer that holds no GitLab object keeps the plain region end."
+  (gitlab-test-with-environment
+   (dolist (mode '(gitlab-list-mode gitlab-merge-request-mode
+                                   gitlab-job-log-mode))
+     (with-temp-buffer
+       (funcall mode)
+       (should (eq gitlab--selection-end-function
+                   #'gitlab-evil--selection-end))))
+   (with-temp-buffer
+     (fundamental-mode)
+     (should-not gitlab--selection-end-function))))
+
 (provide 'gitlab-evil-tests)
 
 ;;; gitlab-evil-test.el ends here

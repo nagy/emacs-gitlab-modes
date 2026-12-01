@@ -1465,10 +1465,10 @@ runs from the first such line to the last.  Return nil without an
 active region, with the option off, or with fewer than two stamped
 lines.  A line without a timestamp neither starts nor ends the
 span.  The helper reads both bounds before it moves point, because
-`region-end' reads point and the mark."
+the bounds read point and the mark."
   (when (and gitlab-job-log-show-duration (use-region-p))
     (let ((start-point (region-beginning))
-          (end-point (region-end)))
+          (end-point (gitlab--selection-end)))
       (save-excursion
         (save-restriction
           (widen)
@@ -1558,7 +1558,7 @@ The section reports the active region or the whole trace, so point
 motion inside an active region, a new selection and a new trace
 line all change this value."
   (list (when (use-region-p)
-          (cons (region-beginning) (region-end)))
+          (cons (region-beginning) (gitlab--selection-end)))
         (buffer-chars-modified-tick)))
 
 (defun gitlab-job-log--mode-line-format-base ()

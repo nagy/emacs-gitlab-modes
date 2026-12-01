@@ -702,6 +702,15 @@ point, and it signals a user error when the region names no valid
 selection.  A nil value, the default, ignores the region.  A mouse
 click names one row, so it never calls this function.")
 
+(defvar-local gitlab--selection-end-function nil
+  "Function that returns the end of the active selection of the buffer.
+The display layer reads the selected lines through
+`gitlab--selection-end'.  The evil layer installs a function here,
+because evil hands a remapped command a linewise selection whose
+region stops at the beginning of the last selected line, and that
+line counts as selected too.  A nil value, the default, reads
+`region-end'.")
+
 (defvar-local gitlab-list--arguments nil
   "Extra glab arguments of the current list buffer.")
 
@@ -2858,6 +2867,15 @@ that reads a URL work on a table row."
     (if id
         (funcall gitlab-list--open-function id)
       (user-error "No row at point"))))
+
+(defun gitlab--selection-end ()
+  "Return the end of the active selection of the current buffer.
+The value is the `region-end' unless `gitlab--selection-end-function'
+names another end, which the evil layer does for a linewise visual
+selection."
+  (if gitlab--selection-end-function
+      (funcall gitlab--selection-end-function)
+    (region-end)))
 
 (defun gitlab-list-open ()
   "Open the row at point, or the selected rows.

@@ -779,6 +779,31 @@ fetch."
     (should (equal '(("7" . "aaa") ("7" . "bbb"))
                    (gitlab-merge-request--region-rows)))))
 
+(ert-deftest gitlab-merge-request-region-rows-selection-end ()
+  "The region reader takes the end that the display layer names.
+A linewise visual selection covers whole lines, but the region that a
+remapped evil key hands over stops at the beginning of the last
+selected line.  The display layer reads the end through
+`gitlab--selection-end', so the last row counts too."
+  (with-temp-buffer
+    (gitlab-merge-request-list-mode)
+    (let ((inhibit-read-only t))
+      (insert (propertize "  aaa\n" 'tabulated-list-id (cons "7" "aaa")))
+      (insert (propertize "  bbb\n" 'tabulated-list-id (cons "7" "bbb"))))
+    (set-mark (point-min))
+    (goto-char (point-min))
+    (forward-line 1)
+    (activate-mark)
+    (should (equal '(("7" . "aaa"))
+                   (gitlab-merge-request--region-rows)))
+    (setq-local gitlab--selection-end-function
+                (lambda ()
+                  (save-excursion
+                    (goto-char (region-end))
+                    (line-end-position))))
+    (should (equal '(("7" . "aaa") ("7" . "bbb"))
+                   (gitlab-merge-request--region-rows)))))
+
 (ert-deftest gitlab-merge-request-region-rows-without-region ()
   "The region holds no commit row without an active region."
   (with-temp-buffer

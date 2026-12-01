@@ -111,6 +111,10 @@ library.  Each one registers itself at its own load.
 - A write uses `gitlab--write` or `gitlab--write-async` with PARSE
   `text`.  It names its own CONTEXT and asks `yes-or-no-p` when the
   target sits outside the current detail buffer.
+- A region reader takes its end from `gitlab--selection-end`, never
+  from `region-end` alone: the evil layer names the end of a linewise
+  visual selection, whose region stops at the beginning of its last
+  line.
 - A command that acts on one object takes it from
   `gitlab--object-at-point`.  The precedence is the text property at
   point, the identity of the display buffer, the web URL at point.  A
