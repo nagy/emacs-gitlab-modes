@@ -228,7 +228,7 @@ another project, and from a row that is no longer open."
                         (and (equal "opened"
                                     (gitlab-data-field-string
                                      "state" merge-request))
-                             (not (gethash
+                             (not (hash-table-contains-p
                                    (gitlab-merge-request--behind-key
                                     merge-request)
                                    table))))

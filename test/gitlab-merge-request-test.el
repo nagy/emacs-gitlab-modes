@@ -453,6 +453,42 @@
         (should (eq 'gitlab-conflict (get-text-property 7 'face (nth 1 states))))
         (should (eq 'gitlab-behind (get-text-property 9 'face (nth 1 states))))))))
 
+(ert-deftest gitlab-merge-request-check-behind-keeps-a-nil-answer ()
+  "A row that the cache holds with a nil answer is not asked again.
+The nil value answers that the row is not behind, and the cache key
+holds the head commit, so an unchanged row reads no Git ref twice.
+`gethash` cannot tell that answer apart from a missing key."
+  (let ((gitlab-merge-request-show-behind t)
+        (asked 0)
+        (gitlab-merge-request--behind (make-hash-table :test #'equal))
+        (data '(((iid . 7) (title . "Seven") (state . "opened")
+                 (sha . "aaa")))))
+    (puthash '("7" . "aaa") nil gitlab-merge-request--behind)
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'gitlab--local-checkout-p) #'always)
+                ((symbol-function 'gitlab-git-merge-requests-behind)
+                 (lambda (_rows)
+                   (setq asked (1+ asked))
+                   (make-hash-table))))
+        (gitlab-merge-request--check-behind data))
+      (should (= 0 asked)))))
+
+(ert-deftest gitlab-merge-request-check-behind-asks-for-an-unknown-row ()
+  "A row that the cache does not hold yet is asked for."
+  (let ((gitlab-merge-request-show-behind t)
+        (asked nil)
+        (gitlab-merge-request--behind (make-hash-table :test #'equal))
+        (data '(((iid . 8) (title . "Eight") (state . "opened")
+                 (sha . "bbb")))))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'gitlab--local-checkout-p) #'always)
+                ((symbol-function 'gitlab-git-merge-requests-behind)
+                 (lambda (rows)
+                   (setq asked rows)
+                   (make-hash-table))))
+        (gitlab-merge-request--check-behind data))
+      (should (equal data asked)))))
+
 (ert-deftest gitlab-merge-request-entries-draft-title ()
   "A draft merge request prints its title with the draft face."
   (let* ((data '(((iid . 7) (title . "Seven") (draft . nil))

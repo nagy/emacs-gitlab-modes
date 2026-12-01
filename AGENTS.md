@@ -8,7 +8,7 @@ collection.  A display buffer refreshes through `auto-revert-mode`
 and never blocks Emacs.
 
 The package reads GitLab with the `glab` command line program.  Emacs
-30.1 or later.  License: AGPL-3.0-or-later.
+31.1 or later.  License: AGPL-3.0-or-later.
 
 Read `README.org` for the commands, the keys, the options and the
 faces.  Each source file carries a `;;; Commentary` block that states
@@ -221,7 +221,7 @@ library.  Each one registers itself at its own load.
 
 | package | required | why |
 |---|---|---|
-| Emacs 30.1 | required | floor of the section and table APIs in use |
+| Emacs 31.1 | required | `hash-table-contains-p`, plus the section and table APIs in use |
 | `magit-section` | required | the detail modes derive from `magit-section-mode` |
 | `glab` | required | the transport shells out to it, and the build bakes in its store path |
 | evil | optional | `gitlab-evil.el` and its suite only, never in `Package-Requires` |
