@@ -254,6 +254,28 @@ lambda of no argument because evil calls a fold action with none."
   (should (equal '(gitlab-list-mode)
                  (command-modes #'gitlab-evil-list-copy-ids))))
 
+(ert-deftest gitlab-evil-visual-line-region-covers-whole-lines ()
+  "A visual line selection hands over its whole lines.
+Evil expands the selection before a command runs, so the region of
+the command ends behind the last selected line.  A GitLab region
+helper reads the region, so this shape keeps the last selected row
+of an expanded commit list.  The test runs the hooks that Emacs runs
+around the command, because `execute-kbd-macro' skips them."
+  (with-temp-buffer
+    (insert "one\ntwo\nthree\nfour\n")
+    (evil-local-mode 1)
+    (evil-normal-state)
+    (goto-char (point-min))
+    (evil-visual-line)
+    (evil-next-line)
+    (evil-visual-post-command 'evil-next-line)
+    (let ((this-command 'gitlab-list-open))
+      (run-hooks 'pre-command-hook))
+    (should (use-region-p))
+    (should (equal "one\ntwo\n"
+                   (buffer-substring-no-properties (region-beginning)
+                                                   (region-end))))))
+
 (provide 'gitlab-evil-tests)
 
 ;;; gitlab-evil-test.el ends here

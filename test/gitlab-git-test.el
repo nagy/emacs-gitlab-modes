@@ -720,6 +720,66 @@ decoded merge request answers."
                         (gitlab-merge-request--region-rows)))
         (deactivate-mark)))))
 
+(ert-deftest gitlab-merge-request-list-region-exact-commits ()
+  "A region over commit rows hands over exactly those commits.
+A linewise selection over two commit rows names those two commits
+and no other, and the base of the range is the parent of the older
+of them.  The region ends behind the last selected row, as evil
+expands a visual line selection before the command runs."
+  (skip-unless (executable-find "git"))
+  (gitlab-git-tests--with-repo-commits repo 3
+    (with-temp-buffer
+      (let* ((directory (car repo))
+             (sha (gitlab-git-tests--git
+                   directory "rev-parse"
+                   "refs/remotes/origin/merge-requests/7/head"))
+             (data (list (append (gitlab-git-tests--data (cdr repo))
+                                 (list (cons 'sha sha)))))
+             (captured 'none)
+             (rows nil))
+        (gitlab-merge-request-list-mode)
+        (setq-local gitlab-cli-directory directory)
+        (setq-local gitlab-repository "group/project")
+        (gitlab-list--set-expanded "7" t)
+        (gitlab-list--render nil data)
+        ;; Every commit row as a list of its line start, its line end and
+        ;; its hash, in display order.
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((id (tabulated-list-get-id)))
+            (when (consp id)
+              (push (list (point) (line-end-position) (cdr id)) rows)))
+          (forward-line 1))
+        (setq rows (nreverse rows))
+        (should (= 4 (length rows)))
+        ;; The region of a visual line selection over the two newer
+        ;; commit rows: the mark on the first row and point behind the
+        ;; newline of the second one.
+        (let* ((first (nth 0 rows))
+               (last (nth 1 rows)))
+          (goto-char (nth 0 first))
+          (set-mark (1+ (nth 1 last)))
+          (activate-mark)
+          (should (equal (list (cons "7" (nth 2 first))
+                               (cons "7" (nth 2 last)))
+                         (gitlab-merge-request--region-rows)))
+          (cl-letf (((symbol-function 'gitlab-merge-request--checkout-p)
+                     (lambda (_context) t))
+                    ((symbol-function 'gitlab-git-show-changes)
+                     (lambda (_iid _data commits)
+                       (setq captured commits)
+                       t)))
+            (gitlab-list-open))
+          (should (equal (list (nth 2 first) (nth 2 last)) captured))
+          ;; The diff range holds the two selected commits, not the
+          ;; commit before them.
+          (let ((range (gitlab-git-commit-selection-range captured)))
+            (should (equal "2"
+                           (string-trim
+                            (gitlab-git-tests--git
+                             directory "rev-list" "--count"
+                             (format "%s..%s" (cdr range) (car range))))))))))))
+
 (provide 'gitlab-git-tests)
 
 ;;; gitlab-git-test.el ends here
