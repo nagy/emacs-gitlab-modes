@@ -426,9 +426,9 @@
                      "opened \u26a0"
                      "closed")
                    (mapcar #'substring-no-properties states)))
-    (should (eq 'gitlab-status-running (get-text-property 0 'face (nth 1 states))))
+    (should (eq 'gitlab-status-opened (get-text-property 0 'face (nth 1 states))))
     (should (eq 'gitlab-conflict (get-text-property 7 'face (nth 1 states))))
-    (should (eq 'gitlab-status-skipped (get-text-property 0 'face (nth 3 states))))
+    (should (eq 'gitlab-status-closed (get-text-property 0 'face (nth 3 states))))
     (should-not (get-text-property 6 'face (nth 3 states)))))
 
 (ert-deftest gitlab-merge-request-entries-behind-state ()
@@ -447,7 +447,7 @@
              (states (mapcar (lambda (entry) (aref (cadr entry) 2)) entries)))
         (should (equal '("opened \u2193" "opened \u26a0 \u2193" "closed")
                        (mapcar #'substring-no-properties states)))
-        (should (eq 'gitlab-status-running
+        (should (eq 'gitlab-status-opened
                     (get-text-property 0 'face (nth 0 states))))
         (should (eq 'gitlab-behind (get-text-property 7 'face (nth 0 states))))
         (should (eq 'gitlab-conflict (get-text-property 7 'face (nth 1 states))))

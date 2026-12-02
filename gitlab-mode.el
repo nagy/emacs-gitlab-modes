@@ -122,8 +122,10 @@
 ;; `gitlab-draft' marks the title of a draft merge request,
 ;; `gitlab-conflict' the conflict marker and `gitlab-behind' the
 ;; behind marker.  `gitlab-status-faces' maps a pipeline or job status
-;; to a face.  The option `gitlab-show-author-username' adds the
-;; account name to a user name.  A timestamp prints in UTC, so one
+;; and the state of a merge request or of a work item to a face, and a
+;; state face paints the badge of the web interface: the word sits on
+;; a filled background in bold.  The option
+;; `gitlab-show-author-username' adds the account name to a user name.  A timestamp prints in UTC, so one
 ;; instant prints one way in a GitLab field and in a commit line.
 ;;
 ;; A reference in a detail buffer or a job log becomes a link to its
@@ -356,7 +358,7 @@ again."
 (defcustom gitlab-status-faces
   '(("success" . gitlab-status-success)
     ("passed" . gitlab-status-success)
-    ("merged" . gitlab-status-success)
+    ("merged" . gitlab-status-merged)
     ("failed" . gitlab-status-failed)
     ("error" . gitlab-status-failed)
     ("running" . gitlab-status-running)
@@ -369,11 +371,13 @@ again."
     ("canceled" . gitlab-status-canceled)
     ("cancelled" . gitlab-status-canceled)
     ("skipped" . gitlab-status-skipped)
-    ("closed" . gitlab-status-skipped)
-    ("opened" . gitlab-status-running))
+    ("closed" . gitlab-status-closed)
+    ("opened" . gitlab-status-opened))
   "Alist of status text to face.
 The comparison ignores case.  A status that the alist does not
-name keeps the default face."
+name keeps the default face.  The state of a merge request or of a
+work item takes a face that fills its background, so the word
+reads as the badge of the web interface."
   :type '(alist :key-type string :value-type face)
   :group 'gitlab)
 
@@ -611,6 +615,27 @@ parent face."
 (defface gitlab-status-skipped
   '((t :inherit shadow))
   "Face of a skipped status."
+  :group 'gitlab)
+
+(defface gitlab-status-opened
+  '((t :inherit bold :background "#a6e22e" :foreground "#062329"))
+  "Face of an open merge request or work item.
+The colors match the Open badge of the GitLab web interface: dark
+bold text on a green background."
+  :group 'gitlab)
+
+(defface gitlab-status-merged
+  '((t :inherit bold :background "#66d9ef" :foreground "#062329"))
+  "Face of a merged merge request.
+The colors match the Merged badge of the GitLab web interface:
+dark bold text on a cyan background."
+  :group 'gitlab)
+
+(defface gitlab-status-closed
+  '((t :inherit bold :background "#f92672" :foreground "#062329"))
+  "Face of a closed merge request or work item.
+The colors match the Closed badge of the GitLab web interface:
+dark bold text on a red background."
   :group 'gitlab)
 
 (defface gitlab-table-header

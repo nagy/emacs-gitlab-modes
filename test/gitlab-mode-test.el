@@ -82,6 +82,20 @@ timestamp of a GitLab answer."
   (should (equal "UX" (gitlab--format-labels "UX")))
   (should-not (get-text-property 0 'face (gitlab--format-labels "UX"))))
 
+(ert-deftest gitlab-mode-state-face-fills-the-background ()
+  "A merge request state paints a badge in bold.
+The state faces fill their background with the colors of the web
+interface, because a state that only sets a foreground does not
+read as a badge."
+  (dolist (pair '(("opened" . gitlab-status-opened)
+                  ("merged" . gitlab-status-merged)
+                  ("closed" . gitlab-status-closed)))
+    (let ((face (cdr pair)))
+      (should (eq face (gitlab--status-face (car pair))))
+      (should (stringp (face-attribute face :background)))
+      (should (eq 'bold (face-attribute face :inherit)))))
+  (should (eq 'gitlab-status-running (gitlab--status-face "running"))))
+
 (ert-deftest gitlab-mode-date-field-face ()
   "Timestamp fields carry `gitlab-date' and a compact form."
   (dolist (key '(created_at updated_at latest_build_started_at
