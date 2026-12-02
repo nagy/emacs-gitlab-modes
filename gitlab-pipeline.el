@@ -94,6 +94,59 @@
 ;; `outline-minor-mode' over the header lines, so `outline-toggle-children'
 ;; folds a section and `gitlab-job-log-toggle-section' folds it from any
 ;; line of the section.
+;;
+;; The log buffer keeps ANSI colors, stays read-only and kills its
+;; process when the buffer dies.  The log has no timeout and streams
+;; until glab exits.  It opens at its first line and keeps point there
+;; while the trace grows; when point sits on the last line, new output
+;; carries it along.
+;;
+;; GitLab puts an ISO 8601 timestamp in front of every line when the
+;; job enables runner timestamps, and a stream identifier follows it:
+;; 00O for the runner, 01O for standard output, 01E for standard error
+;; and 00O+ for the boundary of a section.  The option
+;; `gitlab-job-log-show-timestamps' shows the prefix, and ~ hides or
+;; shows the timestamp, the identifier and the space before the text
+;; in the current buffer.
+;;
+;; The right edge of the mode line shows how many trace lines carry a
+;; timestamp and the time between the first and the last of them.
+;; With an active region it reports the selection alone.  A line
+;; without a timestamp does not start or end the span, and fewer than
+;; two stamped lines show no section.  The option
+;; `gitlab-job-log-show-duration' turns the section off.
+;;
+;; A section header shows the name, the duration and the count of
+;; trace lines, as in "── get_sources (9s, 1 line) ──".  A nested
+;; header indents by two spaces per level, and only the header
+;; indents, so a copied trace keeps its shape.  A duration keeps at
+;; most three decimals and drops the trailing zeroes.  A section that
+;; still streams shows neither a duration nor a line count.
+;;
+;; TAB folds the section around point from any line of it, and S-TAB
+;; cycles the whole buffer.  The fold keys of `outline-minor-mode'
+;; work too.  New output reopens the section that receives it, and a
+;; restart keeps the folds of the old trace.  Imenu lists every
+;; section.  The log drops the carriage return at the end of a trace
+;; line.
+;;
+;; A copy of a region holds the text that the buffer shows: it leaves
+;; out a hidden timestamp prefix, a section header and an end marker,
+;; and keeps the message after a section start marker.
+;;
+;; TAB, a double click or `gitlab-list-toggle-expansion' expands a
+;; pipeline row, and M-x `gitlab-list-expand-all' and
+;; `gitlab-list-collapse-all' serve the whole table.  A job row opens its log with RET, copies its ID with
+;; c and opens its web page with w.  A bookmark stores the job and
+;; reopens the list with the pipeline expanded.  A sibling walk reads
+;; the pipeline rows alone.  One left click selects a pipeline row
+;; without following the link of its ID cell, so a double click can
+;; toggle it.
+;;
+;; The jobs request asks for one page of 100 items, so a pipeline with
+;; more jobs shows the first page only.  The rows of the old answer
+;; stay on screen while a new one loads; a row that still waits reads
+;; "Loading jobs...", and a failed fetch names the condition.
 
 ;;; Code:
 

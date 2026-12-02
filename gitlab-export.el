@@ -51,6 +51,12 @@
 ;; instead.  That remap lives in `gitlab-mode.el', because an
 ;; autoloaded display command loads the display layer and not this
 ;; file.  This library installs no key.
+;;
+;; The command reuses the buffer named by
+;; `gitlab-export-json-buffer-name', so a second export replaces its
+;; text.  The buffer is a snapshot: a later refresh of the source does
+;; not change it.  A job log has no JSON answer, and the command
+;; signals a user error there.
 
 ;;; Code:
 

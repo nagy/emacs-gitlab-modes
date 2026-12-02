@@ -113,6 +113,104 @@
 ;; buffer-local `gitlab--identity' holds the mode, the object ID and
 ;; the context, and a display command finds an open buffer by that
 ;; identity, so a renamed buffer stays reachable.
+;;
+;; The faces inherit a standard face or a Magit face, so a theme that
+;; styles Magit styles GitLab too.  `gitlab-id' marks an identifier
+;; field and an account name, `gitlab-author' a user name,
+;; `gitlab-hash' a commit hash, `gitlab-branch' a branch, `gitlab-tag'
+;; a tag, `gitlab-date' a timestamp and `gitlab-label' a label.
+;; `gitlab-draft' marks the title of a draft merge request,
+;; `gitlab-conflict' the conflict marker and `gitlab-behind' the
+;; behind marker.  `gitlab-status-faces' maps a pipeline or job status
+;; to a face.  The option `gitlab-show-author-username' adds the
+;; account name to a user name.  A timestamp prints in UTC, so one
+;; instant prints one way in a GitLab field and in a commit line.
+;;
+;; A reference in a detail buffer or a job log becomes a link to its
+;; web page: !12 names a merge request, %12 a work item, #34 a
+;; pipeline and &56 a job, and a project path in front names that
+;; project.  A URL becomes a link too.  RET and mouse-2 follow both.
+;; The options `gitlab-bug-reference' and `gitlab-goto-address' turn
+;; the two kinds off.
+;;
+;; Every link and every table row is a text button.  `C-h .' describes
+;; the action at point.  A left click follows a link in a detail
+;; buffer; on a list row it keeps the row selection, so a double click
+;; still toggles the row and mouse-2 opens it.
+;;
+;; A command that acts on one object reads `gitlab--object-at-point'.
+;; The text property at point wins, then the identity of the display
+;; buffer, then `thing-at-point' 'url.  A target of another kind
+;; signals a user error, and a write outside the detail buffer of the
+;; same object asks for confirmation.
+;;
+;; A list mode derives from `tabulated-list-mode'.  RET opens the row,
+;; c copies its ID, w opens its web page and o opens it in another
+;; window.  A list whose rows hold a selection of their own serves the
+;; active region first.  `gitlab-list-sort' on S sorts by the column at
+;; point and keeps child rows with their parent; a numeric prefix
+;; names the column and a prefix of -1 restores the order of the
+;; collection.
+;;
+;; A list fits every column to its rows, up to a common cap when the
+;; table is wider than the window.  A resize refits it at once.  The
+;; option `gitlab-list-fit-columns' set to nil keeps the widths of the
+;; table format.  `thing-at-point' 'url on a row returns the web URL
+;; of its object.
+;;
+;; A GitLab web URL opens its own buffer through
+;; `browse-url-default-handlers', so a link in a mail, a chat or a
+;; note opens the merge request, the pipeline or the job log.  The
+;; option `gitlab-browse-url-handler' turns the entry off.
+;;
+;; `gitlab-refresh-interval' sets the normal poll interval and
+;; `gitlab-refresh-fast-interval' applies while a status still
+;; changes.  `gitlab-refresh-visible-only' stops polling for a buffer
+;; in no window.  `gitlab-refresh-finished-pipelines' stops polling a
+;; pipeline whose pipeline and jobs all hold a final status.  A list
+;; always polls, and a manual `revert-buffer' always fetches.
+;;
+;; The record of point names a field line by its field, a job row by
+;; its job ID, a commit line by its SHA and any other line by its
+;; text, so a refresh keeps point even when the lines above grew or
+;; shrank.  A window that shows the same buffer keeps its own line.
+;;
+;; One hook per buffer kind lists its inserters in display order:
+;; `gitlab-detail-sections-hook',
+;; `gitlab-merge-request-sections-hook',
+;; `gitlab-work-item-sections-hook' and
+;; `gitlab-pipeline-sections-hook'.  A user reorders or drops a
+;; section through the option alone, and a package adds an inserter of
+;; its own.  TAB folds the section at point, 1 to 4 show that many
+;; levels, ^ goes to the parent section and M-n and M-p move between
+;; siblings.  A fold survives an automatic refresh.  Long lines wrap.
+;; `magit-section-mode' strips text properties from a killed region,
+;; so a copy holds the text alone and loses only the links.
+;;
+;; A detail buffer name holds the context in front of the sigil, as in
+;; *GitLab MR group/project!12*, and a list buffer name appends it.
+;; The variable `list-buffers-directory' holds the identifier of the
+;; buffer, so `list-buffers' and `ibuffer' show the project in their
+;; Dir column.  A JSON export buffer copies the identifier of its
+;; source.
+;;
+;; A bookmark restores the project and directory, the field line, job
+;; row or list row at point, and the list arguments and sort column.
+;; A job log restarts its trace, because a trace streams and has no
+;; snapshot.  A record without a project keeps the bare ID and reads
+;; the project from `gitlab-repository' or from the directory of the
+;; jump.
+;;
+;; A display buffer takes `default-directory' and
+;; `gitlab-cli-directory' from the project root of the buffer that
+;; opened it.  `gitlab-repository' stays buffer-local to the value of
+;; the display command, so a bookmark or an xref of another project
+;; keeps that project on every later refresh.
+;;
+;; A parent must be open for a sibling walk: a child without its
+;; parent signals a user error and names the missing view.  A numeric
+;; argument walks several objects, and the commands leave the buffers
+;; they leave open.
 
 ;;; Code:
 

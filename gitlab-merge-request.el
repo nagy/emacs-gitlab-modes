@@ -47,6 +47,46 @@
 ;; The list columns are IID, Title, State, Author, Branches, Labels and
 ;; Updated.  The row identity is the IID, so an update keeps point on
 ;; the same merge request.
+;;
+;; The option `gitlab-show-author-username' adds the account name to a
+;; user, so a user reads Name (@username).
+;;
+;; The command `gitlab-approve-merge-request' runs `glab mr approve'
+;; in the background and reports the approval.  The command
+;; `gitlab-merge-merge-request' asks for confirmation, runs `glab mr
+;; merge' in the background and reports the merge.  Both fetch the
+;; merge request again after the write, so the buffer shows the new
+;; state.  They hold no key, so M-x reaches them in a detail buffer,
+;; on a list row and on a GitLab web URL in any buffer.
+;;
+;; The notes request asks for one page of 100 items, so a merge
+;; request with more notes shows the first page only.
+;;
+;; `gitlab-list-merge-requests' shows one project and
+;; `gitlab-list-group-merge-requests' shows one group, with a Project
+;; column first and the full identifier as row ID.  Both take C-u for
+;; --all.  Filters such as a label live in
+;; `gitlab-merge-request-list-arguments'.
+;;
+;; The Title cell of a draft merge request carries `gitlab-draft'.  A
+;; merge request with a merge conflict shows
+;; `gitlab-conflict-marker' behind its state, as in `opened ⚠', and
+;; one that sits behind its target branch shows
+;; `gitlab-behind-marker', as in `opened ↓'.
+;;
+;; TAB expands a merge request row into its local commits, newest
+;; first.  The IID column holds the short hash, the Title the subject,
+;; the Author the author and the Updated the author date.  RET opens
+;; the commit, c copies the full hash and w opens the commit page.  A
+;; group row, or a row whose head commit the checkout lacks, expands
+;; into one note row.  The option `gitlab-git-commit-limit' caps the
+;; list with a note that counts the rest.
+;;
+;; An active region over commit rows narrows RET and o to the selected
+;; commits, from the parent of the oldest to the newest.  A region of
+;; one commit row shows that commit.  A region that holds commits of
+;; two merge requests signals an error.  With evil, V selects the
+;; lines and RET or o serves the range.
 
 ;;; Code:
 

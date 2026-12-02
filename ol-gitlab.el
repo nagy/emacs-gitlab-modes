@@ -52,6 +52,12 @@
 ;; location, an Org link and an xref identifier name one object with
 ;; one syntax.  A bare ID keeps its meaning and reads the project from
 ;; `gitlab-repository' or from the buffer that opens the link.
+;;
+;; HTML, markdown and LaTeX export write a web URL when the project is
+;; known.  Every other backend writes the URL after the description
+;; text.  A project of another instance carries its host, for example
+;; group/project@gitlab.example.com!12, so the export links to that
+;; instance.
 
 ;;; Code:
 

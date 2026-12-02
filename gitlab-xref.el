@@ -50,6 +50,10 @@
 ;; Completion reads the cached lists of gitlab-data.el, so the first
 ;; xref in a session may fetch the merge request, work item and
 ;; pipeline lists.
+;;
+;; Completion writes the project form when the project is known.  An
+;; identifier of another instance carries its host, as in
+;; mr:group/project@gitlab.example.com!12.
 
 ;;; Code:
 

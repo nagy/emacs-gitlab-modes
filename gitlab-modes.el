@@ -62,6 +62,12 @@
 ;; A display buffer carries a bookmark record, so `C-x r m' saves the
 ;; object, its project and the point in the buffer, and a jump rebuilds
 ;; the buffer from the record.
+;;
+;; The Commentary block of each file documents its own layer.
+;; `gitlab-mode.el' holds the display, the keys, the faces, the links,
+;; the refresh, the bookmarks and the navigation; the resource files
+;; hold their lists and detail buffers; `gitlab-git.el' holds the
+;; local Git views.
 
 ;;; Code:
 

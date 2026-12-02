@@ -43,6 +43,11 @@
 ;; Updated, and a group list puts the Project column first.  The row
 ;; identity is the IID, or the full identifier in a group list, so an
 ;; update keeps point on the same row.
+;;
+;; `gitlab-list-work-items' shows one project and
+;; `gitlab-list-group-work-items' shows one group, with a Project
+;; column first.  Both take C-u for --all.  Filters live in
+;; `gitlab-work-item-list-arguments'.  The IID cell writes %12.
 
 ;;; Code:
 

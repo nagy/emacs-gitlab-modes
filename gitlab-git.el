@@ -54,6 +54,30 @@
 ;; by that context, so two projects and two instances never share one
 ;; buffer.  `gitlab-git-remote-context' reads only the remote, and
 ;; `gitlab-git-context' lets a set `gitlab-repository' win over it.
+;;
+;; The option `gitlab-merge-request-show-commits' turns the commit
+;; section off, and `gitlab-git-commit-limit' caps it at 50 commits.
+;; A project without the head commit shows no section.  The fetch
+;; refspec is one way to get the commit and no requirement: a head
+;; that you pushed, fetched or checked out serves as well.  The layer
+;; reads the destination of the refspec, so any local prefix works,
+;; and it finds a refs/merge-requests/IID/head ref that you fetched by
+;; hand.
+;;
+;; `gitlab-merge-request-show-changes' on d and
+;; `gitlab-merge-request-show-log' on l cover the merge base to the
+;; head commit.  An active region over commit lines narrows both views
+;; to the selected commits, from the parent of the oldest to the
+;; newest.  The views pass the diff and log arguments of Magit, so a
+;; transient value such as --stat or --color-moved applies.  They
+;; signal an error when Magit is missing or `gitlab-git-use-magit' is
+;; nil, and they never fetch from the network.
+;;
+;; The behind check compares the head commit of the answer with the
+;; target branch, so it needs no fetch refspec.  It marks a row only
+;; when the head commit sits in the local checkout, and it leaves a
+;; group list and a list of another project unmarked.  The option
+;; `gitlab-merge-request-show-behind' turns the check off.
 
 ;;; Code:
 

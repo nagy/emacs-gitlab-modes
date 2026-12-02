@@ -2,52 +2,86 @@
 #+author: Daniel Nagy
 #+language: en
 
-Read-only Emacs modes for GitLab merge requests, work items and CI
-pipelines.  One buffer shows one merge request, one work item or one
-pipeline.  A separate mode shows a collection as a sortable table.
-Every display buffer refreshes itself through =auto-revert-mode= and
-never blocks Emacs.
+Emacs modes for GitLab merge requests, work items and CI pipelines.
+One buffer shows one merge request, one work item or one pipeline.  A
+separate mode shows a collection as a sortable table.  Every display
+buffer refreshes itself through =auto-revert-mode= and never blocks
+Emacs.
 
-The package reads GitLab through the =glab= command line program.  The
-Nix build bakes the store path of =glab= into =gitlab-program=, so an
-installed package works without =glab= on =PATH=.
+Browsing is read-only.  Two explicit commands approve and merge a
+merge request.  The package reads GitLab through the =glab= command
+line program.
+
+A list buffer looks like this:
+
+#+begin_example
+*GitLab Merge Requests group/project*
+  IID  Title                  State   Author        Updated
+   !12  Fix the dialog         opened  Ada Lovelace  2026-11-30
+   !11  Add the pipeline rows  merged  Grace Hopper  2026-11-28
+#+end_example
+
+A job log turns the section markers of a trace into headers:
+
+#+begin_example
+── prepare_executor (55s, 5 lines) ── Preparing the docker executor...
+  ── get_sources (27s, 2 lines) ── Getting source from Git repository...
+  ── archive_cache (41s, 1 line) ── Checking cache for main...
+#+end_example
 
 * Requirements
 
-- Emacs 30.1 or later
+- Emacs 31.1 or later
 - =magit-section=, the section library of Magit 4
 - =glab=, authenticated for the GitLab instance
 - Optional: evil, for =gitlab-evil.el=
 - Optional: Org, for =ol-gitlab.el=
-- Optional: Magit, needed by the commit, changes and log views
+- Optional: Magit, for the commit, changes and log views
 
-* Commands
+* Install
 
-| Command                      | What it shows                                      |
-|------------------------------+----------------------------------------------------|
-| =gitlab-list-merge-requests=   | Merge request list.  A prefix argument adds =--all=. |
-| =gitlab-display-merge-request= | One merge request in its own buffer.               |
-| =gitlab-list-work-items=       | Work item list.  A prefix argument adds =--all=.     |
-| =gitlab-list-group-work-items= | Work items of one group.                           |
-| =gitlab-display-work-item=     | One work item in its own buffer.                   |
-| =gitlab-list-pipelines=        | Pipeline list.  A prefix argument reads flags.     |
-| =gitlab-display-pipeline=      | Pipeline fields at the top and jobs below.         |
-| =gitlab-display-job-log=       | Live =glab ci trace= output for one job.             |
-| =gitlab-go-to-parent=          | The list, or the pipeline, one level above.        |
-| =gitlab-next-sibling=          | The next object of the parent view.                |
-| =gitlab-previous-sibling=      | The previous object of the parent view.            |
-| =gitlab-export-json=           | The glab JSON answer of the buffer, in one buffer. |
-| =gitlab-list-sort=             | Sort a list by the column at point.                |
-| =gitlab-list-toggle-expansion= | Expand a pipeline row into its jobs.               |
-| =gitlab-list-expand-all=       | Expand every row of a list.                        |
-| =gitlab-list-collapse-all=     | Collapse every row of a list.                      |
+The flake exposes the package as =packages.<system>.default= and as
+=packages.<system>.gitlab-modes=.  Add the repository as a flake
+input:
 
-The list commands prompt for the project when the current directory
-names none.  Each project and each instance gets its own buffer, so
-several lists stay open side by side.
+#+begin_src nix
+inputs.gitlab-modes.url = "github:nagy/emacs-gitlab-modes";
+#+end_src
 
-The package installs as =gitlab-modes=, the same name as its entry
-library:
+Add the package to the Emacs package set of your configuration, for
+example:
+
+#+begin_src nix
+emacs.pkgs.withPackages (epkgs: [
+  gitlab-modes.packages.${system}.default
+])
+#+end_src
+
+To build the package without installing it:
+
+#+begin_src sh
+nix build github:nagy/emacs-gitlab-modes
+#+end_src
+
+The build bakes the store path of =glab= into =gitlab-program=, so the
+installed package needs no =glab= on =PATH=.
+
+* Quick start
+
+1. Authenticate =glab= for the GitLab instance:
+
+   #+begin_src sh
+   glab auth login
+   #+end_src
+
+2. Visit a checkout of a GitLab project and run
+   =M-x gitlab-list-merge-requests=.  Outside a checkout, or for
+   another project, the command prompts for the project.
+
+3. Press =RET= on a row to open the merge request.  =TAB= folds a
+   section, =n= loads the notes and =q= quits the window.
+
+Three global keys are a useful start:
 
 #+begin_src elisp
 (require 'gitlab-modes)
@@ -57,725 +91,118 @@ library:
 (keymap-set global-map "C-c g p" #'gitlab-list-pipelines)
 #+end_src
 
-* Detail buffers
-
-A merge request buffer shows every top-level field of
-=glab mr view --output json=.  Nested objects become one readable line.
-A user becomes =Name=, a milestone becomes its title and a
-pipeline becomes =#ID status= with a link to the pipeline buffer.
-The option =gitlab-show-author-username= adds the account name, so a
-user then reads =Name (@username)=.
-=RET= opens the object at point.  =n= loads the notes below the fields.
-The command =gitlab-approve-merge-request= approves the merge request on
-behalf of the current user.  The request runs in the background, so the
-buffer never blocks.  The command =gitlab-merge-merge-request= merges
-it.  It asks for confirmation first, because a merge changes the
-target branch.  Both commands fetch the merge request again after the
-write, so the buffer shows the new state.
-
-A work item buffer shows every top-level field of
-=glab issue view --output json=.  GitLab renamed the issue object to
-work item and writes it in a =/-/work_items/12= URL, so the package
-names the family work item.  The stable transport is still the issue
-REST endpoint, and a task or an epic stays outside the list.
-
-Every command that acts on one object reads the object at point, so
-it works in a detail buffer, on a list row and on a GitLab web URL in
-any buffer.  The text property at point wins, then the display
-buffer, then =thing-at-point 'url=.  A write outside a detail buffer
-of the same object asks for confirmation first, because the reader
-does not see that object.  This rule covers =gitlab-approve-merge-request=,
-=gitlab-merge-merge-request=, =gitlab-merge-request-show-changes=,
-=gitlab-merge-request-show-log= and =gitlab-copy-id=.
-A field that names one object or one commit, such as =id=, =iid=,
-=project_id=, =sha= or =before_sha=, carries the =gitlab-id= face.
-An author carries the =gitlab-author= face, which inherits the Magit
-=magit-log-author= face, and its account name carries =gitlab-id=.
-A commit hash carries the =gitlab-hash= face, which inherits the Magit
-=magit-hash= face.
-The option =gitlab-show-author-username=, nil by default, adds the
-account name to the name.
-An assignee, an assignee list, a reviewer list, the user of a
-pipeline, the merge user and the user who merged carry the same two
-faces, so a name looks the same in a detail buffer and in a list
-column.
-A branch carries the =gitlab-branch= face, which inherits
-=magit-branch-remote=, and a ref that the =tag= flag of a pipeline
-marks a tag carries the =gitlab-tag= face, which inherits
-=magit-tag=.  A timestamp carries the =gitlab-date= face, which
-inherits =org-date=.  A timestamp prints in UTC, because GitLab
-answers in UTC while a commit date carries its own offset; one
-instant therefore prints one way in both places.  Magit and Org stay
-optional, because Emacs shows the face without its parent.
-The Title cell of a draft merge request carries the =gitlab-draft=
-face, which inherits =shadow=.  GitLab marks a draft merge request
-with the =draft= field and writes =Draft:= in front of the title.
-A merge request that holds a merge conflict shows a marker behind
-its state in a list: =opened ⚠=.  The marker carries the
-=gitlab-conflict= face, which inherits =warning=.  The list answer
-carries the =has_conflicts= field, so the table needs no second
-request.
-
-A reference in the text of a detail buffer or of a job log becomes a
-link to the web page of the object.  The reference follows the
-identifier syntax of the package: =!12= names a merge request, =%12= a
-work item, =#34= a pipeline and =&56= a job, and a reference that
-starts with a project path, such as =group/project!12=, links that
-project.  A URL of a note
-or of a trace becomes a link too.  =RET= and =mouse-2= follow both.
-The option =gitlab-bug-reference= turns the references off, and
-=gitlab-goto-address= turns the URLs off.
-
-A pipeline buffer shows the pipeline fields at the top and the jobs
-table below.  The table lists the oldest job first, because glab
-answers the jobs array newest first.  =RET= on a job streams its log
-into a separate buffer.
-The log buffer keeps ANSI colors, stays read-only and kills its process
-when the buffer dies.  The log has no timeout and streams until =glab=
-exits, so a long job keeps writing.  =g= restarts the trace.  The
-buffer opens at its first line and keeps point there while the trace
-grows.  When point sits on the last line, new output carries it along,
-so a reader who wants the tail jumps to the end once.
-
-The log buffer drops the banner that =glab ci trace= prints before the
-trace, because the header line already names the job.  GitLab puts an
-ISO 8601 timestamp in front of every line when the job enables runner
-timestamps.  A stream identifier follows the timestamp: =00O= for the
-runner, =01O= for the standard output, =01E= for the standard error and
-=00O+= for the boundary of a section.  The option
-=gitlab-job-log-show-timestamps=, on by default, shows the prefix, and
-=~= hides or shows the timestamp, the identifier and the space before
-the text in the current buffer.  A hidden prefix leaves the text of
-the line at column 0, keeps every space that belongs to the text and
-keeps point at the start of a line on that line, so =C-a= and =0= do
-not look like a motion to the line above.
-
-The right edge of the mode line shows a duration.  It reports how many
-trace lines carry a timestamp, and the time between the first and the
-last of them.  Without an active region the section reports the whole
-trace.  With an active region it reports the selection alone and
-marks the values as the values of the region, because the total says
-nothing about the step that a reader measures.  A line without a
-timestamp does not start or end the span, and fewer than two stamped
-lines show no section.  The option =gitlab-job-log-show-duration=, on
-by default, turns the section off.
-
-GitLab writes a section marker into the trace before and after a
-section of the job.  The log turns the start marker into a header line
-with the name, the duration and the count of trace lines of the
-section, and it hides the end marker:
-
-#+begin_example
-── get_sources (9s, 1 line) ── Getting source from Git repository
-Created fresh repository.
-── step_script ── 
-$ make test
-#+end_example
-
-GitLab nests sections.  A nested header indents by two spaces per
-level, so a reader sees which section holds which:
-
-#+begin_example
-── prepare_executor (55s, 5 lines) ── Preparing the docker executor...
-  ── get_sources (27s, 2 lines) ── Getting source from Git repository...
-  ── archive_cache (41s, 1 line) ── Checking cache for main...
-#+end_example
-
-Only the header indents.  The body lines keep column 0, so a copied
-trace keeps its original shape.
-
-A duration keeps at most three decimals and drops the trailing
-zeroes, so a whole second reads =9s= and not =9.000s=.  A section that
-still streams shows neither a duration nor a line count.  =TAB= folds the
-section around point, from any line of it, and =S-TAB= cycles the whole
-buffer.  The fold keys of =outline-minor-mode= work too, so evil users
-reach =zc=, =zo= and =za=.  New output reopens the section that
-receives it, so a live trace never hides behind a fold.  A restart
-keeps the folds that the old trace had.  Imenu lists every section and
-jumps to its header.  The log drops the carriage return that GitLab
-writes at the end of a trace line, so no =^M= appears.
-
-A copy of a region in a log buffer holds the text that the buffer
-shows.  While =~= hides the timestamp prefix, a copy leaves the
-prefix out, and it also drops the header of a section and the text of
-its end marker.  The message that GitLab writes after a section start
-marker stays, so a copied section reads as its message lines and its
-trace lines.  The kill ring and the clipboard receive that text, so a
-paste into another program matches the screen too.
-
-A project can fetch merge request refs into its remote-tracking
-namespace:
-
-#+begin_src gitconfig
-[remote "origin"]
-    fetch = +refs/merge-requests/*/head:refs/remotes/origin/merge-requests/*
-#+end_src
-
-With the head commit of the merge request in the local checkout, the
-merge request buffer lists the commits between the diff base and that
-head.  Every commit line shows the short hash, the subject, the author
-and the date, and =RET= opens the commit.  The option
-=gitlab-merge-request-show-commits=, on by default, turns the list off,
-and =gitlab-git-commit-limit= caps it at 50 commits.  A project
-without that commit shows no commit section.
-
-The fetch refspec above is one way to get such a commit and no
-requirement.  A head that you pushed, fetched or checked out serves
-as well, so a merge request that you built on a local branch reads the
-same.  The package reads the destination of that fetch refspec, so
-any local prefix works, for example =refs/mr/*=.  It also finds
-a =refs/merge-requests/IID/head= ref that you fetched by hand.
-
-A merge request that sits behind its target branch carries =↓= behind
-its state in the list, as in =opened ↓=.  A conflicted merge request
-that is also behind reads =opened ⚠ ↓=.  The marker carries the
-=gitlab-behind= face, which inherits =warning=.  It means that the
-target branch holds commits that the merge request lacks, so a
-fast-forward merge waits for a rebase and a merge commit does not.
-The answer comes from the local Git reads, because the merge status
-field of the API reports one blocker only: =need_rebase= stays hidden
-while approvals, CI or discussions still block.  The check compares
-the head commit of the answer with the target branch, so it needs no
-fetch refspec, and it marks a row when the head commit of the answer
-sits in the local checkout.  The option
-=gitlab-merge-request-show-behind=, on by default, turns the check
-off.  A group list and a list of another project stay unmarked,
-because their rows name no local checkout.
-
-=d= shows the local changes of the merge request, and =l= shows its
-commit log.  Both cover the merge base to the head commit that the
-answer names.  An active
-region over commit lines narrows both views to the selected commits,
-from the parent of the oldest selected commit to the newest selected
-commit.  The commit
-view, the changes view and the log view go through Magit, because
-Magit owns their flags, their faces and the =ediff= commands on =E=.
-The views pass the diff and log arguments of Magit, so a transient
-value such as =--stat= or =--color-moved= applies.  Magit supplies its
-whole-tree diff, its commit view and the =ediff= commands, so a review
-can compare a file or a commit side by side.  The commit log of =l=
-holds only the commits of the merge request.  A view signals an error
-when Magit is missing or =gitlab-git-use-magit= is nil, because the
-package builds no diff of its own.  The package never loads Magit at
-startup and never fetches from the network for these views.
-
-The notes request and the jobs request ask for one page of 100 items.
-A merge request with more notes, or a pipeline with more jobs, shows
-the first page only.
-
-Every link and every table row is a text button.  Emacs shows the
-tooltip on the mouse, =C-h .= describes the action behind the object at
-point, and a left click follows a link in a detail buffer.  A left
-click on a list row keeps the row selection, so a double click still
-toggles a row and the middle button still opens it.
-
-A detail buffer folds its sections.  The detail buffer is a tree of
-sections: the title, every field line, the commit list, the notes and
-the jobs table are sections, and one section covers one entry of a
-list.  =TAB= folds the section around point, =1= to =4= show that many
-levels, =^= goes to the parent section and =M-n= and =M-p= move between
-siblings.  A fold survives an automatic refresh.  Long lines wrap, so a
-description keeps its shape.
-
-The merge request buffer keeps =n= for its notes and every detail
-buffer keeps =p= for ~gitlab-pop~, so the inherited section motion of
-Magit answers on =M-n= and =M-p= there.  With evil, =TAB= folds as well,
-and =zc=, =zo= and =za= reach the sections through =evil-fold-list=.
-
-The sections of a buffer kind come from one hook, so a user can reorder
-them or drop one:
-
-#+begin_src emacs-lisp
-(setopt gitlab-merge-request-sections-hook
-        '(gitlab-insert-title
-          gitlab-insert-fields
-          gitlab-merge-request-insert-commits))
-#+end_src
-
-The other hooks are =gitlab-detail-sections-hook=,
-=gitlab-work-item-sections-hook= and =gitlab-pipeline-sections-hook=.
-A package that builds another GitLab view can add an inserter of its
-own to one of them.
-
-A detail buffer shows no text properties in a copy, because
-=magit-section-mode= strips them from a killed region.  The navigation
-commands read the text properties of the buffer, so a copied line
-loses only the links and keeps its text.
-
-Both detail modes provide these keys:
-
-| Key       | Command                  |
-|-----------+--------------------------|
-| =RET=       | =gitlab-open-at-point=     |
-| =o=         | =gitlab-open-other-window= |
-| =TAB=       | =magit-section-toggle=     |
-| =M-n=       | =magit-section-forward-sibling= |
-| =M-p=       | =magit-section-backward-sibling= |
-| =^=         | =magit-section-up=         |
-| =1= to =4=  | =magit-section-show-level-N= |
-| =c=         | =gitlab-copy-id=           |
-| =w=         | =gitlab-open-web=          |
-| =p=         | =gitlab-pop=               |
-| =C-c C-n=   | =gitlab-next-sibling=      |
-| =C-c C-p=   | =gitlab-previous-sibling=  |
-| =mouse-9=   | =gitlab-next-sibling=      |
-| =mouse-8=   | =gitlab-previous-sibling=  |
-| =C-x C-j=   | =gitlab-go-to-parent=      |
-| =q=         | =quit-window=              |
-
-A merge request buffer also binds =n= for the notes, =d= for the local
-changes and =l= for the local commit log.  The command
-=gitlab-approve-merge-request= runs =glab mr approve= in the background
-and reports the approval in the echo area.  The command
-=gitlab-merge-merge-request= asks for confirmation, runs =glab mr merge=
-in the background and reports the merge in the echo area.  Both fetch
-the merge request again and hold no key.
-
-Both write commands, the two local commit views and =gitlab-copy-id=
-take their object from point, so M-x reaches a row of the list buffer
-without a key of its own.  A target outside the detail buffer of the
-same object asks for confirmation before a write.
-
-* List buffers
-
-The list modes derive from =tabulated-list-mode=.  Column sorting,
-column resizing and point keeping by row identity come from the parent.
-=RET= opens the row, =c= copies its ID and =w= opens its web page.
-=o= opens the row in another window, as
-=dired-find-file-other-window= opens a file.  A list mode whose rows
-hold a selection of their own serves the active region first, as the
-commit rows of an expanded merge request row do.
-A header line shows the column names, and the sort column carries the
-sort indicator of =tabulated-list-mode=.  A date column carries the
-=gitlab-date= face, the identifier column carries =gitlab-id=, the
-Author column carries =gitlab-author= and
-=gitlab-id=, and a branch column carries =gitlab-branch= or, for a tag,
-=gitlab-tag=.  A Labels column carries =gitlab-label=, which inherits
-=org-tag=, so a label looks like a tag of an Org outline.  The Title column of a draft merge request carries
-=gitlab-draft=, and the State column of a merge request with a merge
-conflict writes =⚠= behind its state.  The State column takes the
-width of the marker only while a conflicted row shows.  A numeric
-column, the merge request IID and the pipeline
-ID, aligns its cells to the right, so a reader compares the last digit.
-The same holds for the duration column and the identifier column of
-the jobs table of a pipeline buffer.
-
-=gitlab-list-merge-requests= shows one project.  The command
-=gitlab-list-group-merge-requests= shows one group, so one buffer holds
-the merge requests of many projects.  It reads a group path, a
-=PATH@HOST= string or a =https://HOST/groups/PATH= URL, and it offers
-the namespaces of the projects of this session.  A group list puts a
-Project column first and shows the group path in the buffer name.  Its
-row ID is the full identifier, so two projects of one group never mix.
-=c= copies that full identifier there.  Both commands take ==C-u== for
-==--all==.  Filters such as a label live in
-=gitlab-merge-request-list-arguments=.
-
-=gitlab-list-work-items= and =gitlab-list-group-work-items= follow the
-same shape for work items.  The IID cell writes =%12=, the Type column
-shows the issue type, and a group list puts the Project column first.
-Filters live in =gitlab-work-item-list-arguments=.
-
-=TAB= expands a merge request row into its local commits.  The IID
-column holds the short hash, the Title column the subject, the Author
-column the author and the Updated column the author date.  The hash
-carries the =gitlab-hash= face, so it looks like a hash in a Magit log.  A commit
-row expands into no rows, so =TAB= on it keeps the merge request open
-and =TAB= on the merge request row closes it again.  The rows
-come newest first, as =magit-log= shows them, and
-=gitlab-git-commit-limit= caps them with a note that counts the rest.
-=RET= opens the commit, =c= copies the full hash and =w= opens the
-commit page, so =thing-at-point 'url= answers that page too.  The rows
-read the head commit of the merge request, the same commit that the
-commit section of the detail buffer reads, so they need no fetch
-refspec either.  A row of a group list and a row whose head commit
-the local checkout lacks expand into one note row, and the note names
-the absent commit when the answer carries it.
-
-An active region over the commit rows narrows =RET= and =o= to the
-selected commits.  The diff runs from the parent of the oldest
-selected commit to the newest selected commit, so a span of several
-commits shows their diff.  A region of one commit row shows the commit
-view of that commit instead, with its message.  The region ignores a
-row that holds no commit, and it signals an error when it holds
-commits of two merge requests, because one diff names one request.
-With evil, =V= selects the lines and then =RET= or =o= serves the
-range.
-
-A list buffer fits the width of every column to its rows.  A column
-takes the width of its longest cell, or the width of its header when
-that is wider.  When the columns are wider than the window, the widest
-columns shrink together to one common cap, so no column goes below its
-header.  A resize refits the table at once.  =gitlab-list-fit-columns=
-set to nil keeps the widths of the table format of the collection.
-
-=thing-at-point 'url= on a row returns the upstream web URL of that
-merge request or pipeline, so =browse-url-at-point= and every caller
-that reads a URL work on the table.
-
-The opposite direction works too.  A GitLab web URL opens its own
-buffer, so a link in a mail, a chat or a note =RET= opens the merge
-request, the pipeline or the job log and not the browser.  The URL
-names its own project and instance, so no list of private GitLab
-instances is necessary.  The package adds its entry to
-=browse-url-default-handlers=, the alist of Emacs and packages, and
-leaves =browse-url-handlers= to the user.  =gitlab-browse-url-handler=
-(default =t=) turns the behavior off.  Set the option through
-Customize or =setopt=.
-
-=gitlab-list-sort= on =S= sorts the table by the column at point and
-turns the direction on a second call.  A numeric prefix names the
-column, and a prefix of -1 returns the order of the collection.  The
-command replaces =tabulated-list-sort=, because it keeps the child rows
-of an expanded row together with that row.
-
-** Expanded pipeline rows
-
-The pipeline list expands one row into the jobs of that pipeline.
-=TAB= toggles the row at point, and a double click does the same.
-A job row holds no rows of its own, so =TAB= on it leaves the table as
-it stands.  =M-x gitlab-list-expand-all= and =M-x gitlab-list-collapse-all= serve
-the whole table.
-
-The job row uses the five columns of the table:
-
-| Column  | Pipeline row | Job row                          |
-|---------+--------------+----------------------------------|
-| ID      | Pipeline ID  | Job ID, indented                 |
-| Status  | Status       | Status                           |
-| Ref     | Ref          | Job name                         |
-| Source  | Trigger      | Stage                            |
-| Updated | Updated time | Finish time, or the running time |
-
-=RET= on a job row opens the job log, =c= copies the job ID, =w= opens
-the job page and a bookmark stores the job.  A bookmark jump opens the
-list with the pipeline expanded and point on the job row.  A sibling
-walk reads the pipeline rows alone.
-
-A fetch of the jobs runs on the first expansion and the answer stays in
-the buffer, so an automatic refresh never collapses a row.  A pipeline
-whose status still runs takes one fresh answer per collection refresh,
-because its jobs can change.  A pipeline with a final status keeps its
-answer, because only a user action moves it.  The rows of the old
-answer stay on screen while a new one loads, a row that still waits
-reads =Loading jobs...=, and a failed fetch names the condition.
-
-One left click on a pipeline row selects it and does not follow the
-link of the ID cell, so a double click can toggle the row.  The middle
-button opens the row, as before.  A single click keeps its meaning in
-the merge request list, because no row there expands.
-
-* Buffer names and buffer lists
-
-A detail buffer name holds the project context in front of the sigil:
-=*GitLab MR group/project!12*=.  A list buffer name appends the context:
-=*GitLab Merge Requests group/project*=.  A work item buffer writes
-=*GitLab Work Item group/project%12*=.  The name is a convenience.
-Every display buffer keeps its major mode, its object ID and its
-context, and the display commands find an open buffer by that identity.
-A renamed buffer therefore stays reachable, so a user can call it
-anything.
-
-The variable =list-buffers-directory= holds the identifier of the buffer,
-in the same syntax as a bookmark, an Org link and an xref definition:
-
-- =group/project!12= for a merge request,
-- =group/project%12= for a work item,
-- =group/project#12= for a pipeline,
-- =group/project&12= for a job log,
-- =group/project= for a list buffer.
-
-The value follows the buffer identity and not the buffer name, so a
-rename keeps it.  =list-buffers= and =ibuffer= show the project in their
-Dir column, and an =ibuffer= =filename= filter selects the buffers of one
-project:
-
-#+begin_src emacs-lisp
-(add-to-list 'ibuffer-saved-filter-groups
-             '("work" ("GitLab project" (filename . "^group/project"))))
-#+end_src
-
-Marginalia annotates a buffer with the same value.  A JSON export buffer
-copies the identifier of its source, because an export is a snapshot of
-it and not a second object.
-
-* Parent views
-
-=M-x gitlab-go-to-parent= opens the view one level above the current
-buffer.  A merge request opens the merge request list, a work item
-opens the work item list, a pipeline opens the pipeline list and a
-job log opens the pipeline that holds the job.  A list buffer is
-already the top level, so the command signals a user error there.
-
-The detail modes and the job log mode remap =dired-jump= and
-=dired-up-directory= to the command, so =C-x C-j= walks up in a GitLab
-buffer.  A list buffer keeps the dired meaning, because its
-=default-directory= is the project root.
-
-A job log learns its pipeline in three ways.  A log opened from a
-pipeline buffer receives the pipeline ID.  A bookmark record stores
-the same ID.  A log that neither knows, for example one opened from
-an Org link, asks GitLab once for the details of the job and keeps the
-answer.
-
-* Sibling views
-
-=M-x gitlab-next-sibling= and =M-x gitlab-previous-sibling= open the
-next or the previous object of the same parent view.  A job log opens
-the next or the previous job of its pipeline, a pipeline buffer opens
-the next or the previous row of its pipeline list, and a merge request
-buffer opens the next or the previous row of its merge request list.
-The same two keys run the commands in every detail buffer and in a
-job log, and the forward and back mouse buttons run =mouse-9= and
-=mouse-8=.
-
-The parent view holds the order of its children, so the commands read
-the open parent buffer and fetch no collection.  A pipeline buffer
-reads its job rows and a list buffer reads the rows that it displays,
-so the sort column decides the order of a list.  The parent view
-must be open: a job log without its pipeline buffer, or a merge
-request buffer without its list, signals a user error and names the
-missing view.
-=C-x C-j= opens it.
-
-A numeric argument walks several objects at once, so =C-u 3 C-c C-n=
-opens the third next sibling.  A walk that leaves the collection, a
-current object that the parent view does not hold, and a buffer
-without a parent all signal a user error.  A list buffer has no
-parent, so it has no siblings either.
-
-The commands leave the buffer that they leave open, so a walk over the
-jobs of a pipeline keeps each trace streaming in its own buffer.  Going
-back returns to a log that already holds its text.
-
-The mechanism is general.  A child mode sets
-=gitlab--parent-identity-function= to a function that returns the
-major mode and the object ID of its parent, and
-=gitlab--sibling-open-function= to a function that opens one entry of
-its own kind.  A parent detail mode sets =gitlab--children-function=
-to a function that returns the child ID and name pairs in display
-order.  A list buffer needs no children function, because its rows
-are its children.  A new GitLab relation adds these settings and no
-navigation code.
-
-* JSON export
-
-=M-x gitlab-export-json= writes the glab JSON answer of the current
-buffer into one read-only =js-json-mode= buffer named =*GitLab JSON*=.  A
-detail buffer exports one object and a list buffer exports one array.
-The command reuses the buffer, so a second export replaces its text.
-The buffer is a snapshot: a later refresh of the source buffer does not
-change it.  =revert-buffer= in the export buffer reads the source
-buffer again.
-
-Both display base modes remap =js-json-mode= and =json-ts-mode= to the
-export command, so a key or a menu that runs either JSON major mode
-exports the view instead.
-The display layer installs that remap, so it works for a package that
-loads through autoloads.  The export command carries an autoload
-cookie, so the first such key loads the export layer.
-With evil, =y= exports in a detail buffer and in the normal state of a
-list buffer.
-The export keeps the raw =glab= output of the fetch for one object, so
-false values stay as =glab= printed them.  A list answer becomes one
-array element per line with two spaces of indent, because =glab= prints
-a list on one line and that line hides the element boundary in a
-buffer that does not wrap.  An empty array stays as =glab= printed it.
-The export adds one trailing newline when the raw text lacks one.
-
-A pipeline whose answer lacked the jobs array costs one more request,
-and the data layer merges two answers.  No single =glab= text describes
-that answer, so the export encodes the decoded data again.  A job log
-has no JSON answer, and the command signals a user error there.
-
-* Bookmarks
-
-=C-x r m= in a GitLab buffer saves the object and the view.  The
-record names the project, the object and the point in the buffer.
-
-A jump restores:
-
-- the project and the directory in which =glab= runs,
-- the field line, job row or list row at point,
-- the list arguments and the sort column of a list buffer.
-
-A job log restarts its trace, because a trace streams and has no
-snapshot.  =bookmark-bmenu= shows the GitLab type in its type column.
-
-A record stores the object as an identifier.  The identifier holds the
-project context and a sigil:
-
-| Kind          | Identifier         |
-|---------------+--------------------|
-| Merge request | =group/project!12=   |
-| Pipeline      | =group/project#1001= |
-| Job           | =group/project&5001= |
-
-The identifier of another instance holds its host, for example
-=group/project@gitlab.example.com!12=.  A record without a project
-keeps the bare ID and reads the project from =gitlab-repository= or
-from the directory of the jump.  An Org link and an xref identifier
-use the same text, so one syntax names one object everywhere.
-
-* Automatic refresh
-
-=gitlab-mode.el= sets three buffer-local variables:
-
-- =buffer-stale-function= decides when a refresh is due.
-- =revert-buffer-function= starts the asynchronous fetch.  A list
-  buffer fetches its collection and a detail buffer its object.
-- =auto-revert-mode= calls the stale check at =auto-revert-interval=.
-
-=gitlab-refresh-interval= sets the normal poll interval.
-=gitlab-refresh-fast-interval= applies while a status still changes.
-=gitlab-refresh-visible-only= stops polling for buffers in no window.
-=gitlab-refresh-finished-pipelines= stops polling in a pipeline
-buffer whose pipeline and jobs all hold a final status, because
-nothing can change there without a user action.  A manual
-=M-x revert-buffer= always fetches, so a restarted job appears again.
-A list buffer always polls, because a new merge request or pipeline
-can arrive at any time.
-
-The fetch is asynchronous.  Unchanged data is not rendered again, so
-point and marks survive an automatic refresh that found no change.
-
-A render that does change the buffer keeps point on the same line and
-on the same column of that line.  The package names the line and not
-its buffer position: a field line by its field name, a job row by its
-job ID, a commit line by its SHA, a list row by its ID and any other
-line by its text.  A blank line keeps its distance from the nearest
-line above that has such a name.  So a refresh keeps the reader on the
-same value even when the lines above grew or shrank.  Another window
-that shows the same buffer keeps its own line too, so a buffer that
-sits in a visible window stays readable while you work elsewhere.
-
-* Projects and instances
-
-Every display buffer knows its project context: the project path and
-its instance host.  The package spells that context =PATH= for the
-default instance and =PATH@HOST= for another one.  A URL and a Git URL
-of a remote come back in that same spelling, so one project has one
-name everywhere.
-
-The context comes from two places, in this order:
-
-1. a set =gitlab-repository=, which names the project of the command;
-2. the URL of the =origin= remote of the project root, when
-   =gitlab-git-context-from-git= is on.
-
-A directory without a Git remote and without =gitlab-repository=
-prompts for the project before it displays a list, so the package
-works outside a checkout too.  The prompt completes from the projects
-this session displayed, which =gitlab-repositories= holds, and from
-the project of the current directory.  The current project carries a
-mark in the completions buffer.
-
-Every prompt declares its completion category, an annotation function
-and a display sort function, so a completion package that reads that
-metadata works without a setting.  A merge request candidate is
-=!IID=, a work item candidate is =%IID=, a pipeline candidate is =#ID=
-and a job candidate is the plain job ID, and the completions buffer
-shows the title and the state of the merge request or work item, the
-status and ref of the pipeline or the name, the stage and the status
-of the job beside it.  Marginalia, Embark,
-=completion-preview= and =completion-category-overrides= therefore see
-one category per kind of object.  The identifier candidates sort by
-their number, so =#1000= follows =#999=.
-
-Each prompt names its own history.  The variables are
-=gitlab-read-repository-history=, =gitlab-read-group-history=,
-=gitlab-read-merge-request-history=, =gitlab-read-work-item-history=,
-=gitlab-read-pipeline-history= and =gitlab-read-job-history=.
-=savehist-mode= saves the minibuffer history of a prompt, so the
-answers of one session come back in the next one with one line:
-
-#+begin_src elisp
-(savehist-mode 1)
-#+end_src
-
-The setting =savehist-save-minibuffer-history= stays on and keeps
-those answers.  Set it to nil, or drop a name from
-=savehist-save-hook=, to keep them out of the history file.
-
-The context names the buffer, so two projects and two instances never
-share one buffer:
-
-#+begin_example
-*GitLab Merge Requests group/project*
-*GitLab Merge Requests group/project@gitlab.example.com*
-*GitLab MR group/project!12*
-*GitLab MR group/project@gitlab.example.com!12*
-*GitLab Work Items group/project*
-*GitLab Work Item group/project%12*
-*GitLab Pipeline group/project#1001*
-*GitLab Job group/project&5001*
-#+end_example
-
-The host stays out of the name for =gitlab-cli-default-host=, which
-defaults to =gitlab.com=.  A project of another instance passes
-=https://HOST/PATH= to =glab --repo=, so one Emacs reaches every
-instance that =glab= can authenticate to.  A host of an HTTP or HTTPS
-URL keeps its port, so an instance on a port keeps its own name and
-its own =--repo= URL.  The port of an =ssh://= URL stays out, because
-it serves SSH and not the web interface.
-
-Buffer names are a convenience, not the identity.  Each display
-buffer keeps its mode, its object ID and its context in
-=gitlab--identity=, and a display command finds an open buffer by that
-identity.  Rename a buffer to anything you like and the command still
-opens it instead of creating a second one.
-
-=gitlab-repository= itself still selects the project for =glab= when
-it is set.  Set it buffer-locally only through a display command, so a
-bookmark jump or an xref definition of another project keeps that
-project on every later refresh.
-
-A display buffer asks =project.el= for the project root of the buffer
-that opened it, and uses that root as =default-directory= and as
-=gitlab-cli-directory=.  glab therefore runs in a real directory, and
-project commands in the display buffer see the same project too.
-
-The Git views need the checkout of the displayed project.  A buffer
-whose context differs from the remote of its directory, for example a
-bookmark of another project without a local checkout, shows no commit
-section, and =d= and =l= signal a user error instead of reading the
-refs of the wrong repository.
+* Commands
+
+| Command                        | What it shows                                  |
+|--------------------------------+------------------------------------------------|
+| =gitlab-list-merge-requests=     | Merge requests of one project.  =C-u= adds =--all=. |
+| =gitlab-list-group-merge-requests= | Merge requests of one group.                   |
+| =gitlab-display-merge-request=   | One merge request in its own buffer.           |
+| =gitlab-list-work-items=         | Work items of one project.  =C-u= adds =--all=.    |
+| =gitlab-list-group-work-items=   | Work items of one group.                       |
+| =gitlab-display-work-item=       | One work item in its own buffer.               |
+| =gitlab-list-pipelines=          | Pipelines of one project.                      |
+| =gitlab-display-pipeline=        | Pipeline fields at the top and jobs below.     |
+| =gitlab-display-job-log=         | Live =glab ci trace= output for one job.         |
+| =gitlab-export-json=             | The glab JSON answer of the buffer.            |
+
+The list commands prompt for the project when the current directory
+names none.  Each project and each instance gets its own buffer, so
+several lists stay open side by side.
+
+* Essential keys
+
+| Key             | Where          | Action                                  |
+|-----------------+----------------+-----------------------------------------|
+| =RET=             | detail, list   | Open the object or row at point.        |
+| =o=               | detail, list   | Open it in another window.              |
+| =TAB=             | detail         | Fold the section at point.              |
+| =TAB=             | list           | Expand or collapse the row at point.    |
+| =n=               | merge request  | Load the notes.                         |
+| =d= / =l=           | merge request  | Show the local changes or commit log.   |
+| =c= / =w=           | detail, list   | Copy the ID or open the web page.       |
+| =C-x C-j=          | detail, log    | Open the parent view.                   |
+| =C-c C-n= / =C-c C-p= | detail, log    | Open the next or previous sibling.      |
+| =S=               | list           | Sort by the column at point.            |
+| =~=               | job log        | Hide or show the timestamp prefix.      |
+| =g=               | job log        | Restart the trace.                      |
+| =q=               | every buffer   | Quit the window.                        |
+
+A detail buffer also binds =1= to =4= for the section level, =^= for
+the parent section and =M-n= and =M-p= for sibling sections.  The
+merge request write commands have no key: run
+=gitlab-approve-merge-request= and =gitlab-merge-merge-request= with
+=M-x=.  Both take their target from point, so they work on a list row
+and on a GitLab web URL too.
+
+* Concepts
+
+** Project context
+
+Every display buffer knows its project and its instance.  The context
+is =PATH= on =gitlab-cli-default-host= and =PATH@HOST= on another
+instance.  It comes from =gitlab-repository= when that is set, and
+otherwise from the =origin= remote of the project root.  A directory
+without either prompts for the project.  The prompt completes from
+the projects of the session.
+
+** Object identifiers
+
+One syntax names one object in a buffer name, a bookmark, an Org link
+and an xref identifier:
+
+| Kind          | Identifier           |
+|---------------+----------------------|
+| Merge request | =group/project!12=     |
+| Work item     | =group/project%12=     |
+| Pipeline      | =group/project#1001=   |
+| Job           | =group/project&5001=   |
+
+A project on another instance adds its host:
+=group/project@gitlab.example.com!12=.
+
+** Parent and sibling views
+
+=C-x C-j= opens the view one level above: a merge request opens its
+list, a work item opens its list, a pipeline opens its list and a job
+log opens its pipeline.  =C-c C-n= and =C-c C-p= open the next and the
+previous object of the same parent.  The parent buffer must be open,
+because the commands read its order and fetch no collection.
+
+** Buffer names and identity
+
+A buffer name is a convenience, for example
+=*GitLab MR group/project!12*=.  A display command finds a buffer by
+its mode, its object ID and its context, so a renamed buffer stays
+reachable.  =list-buffers-directory= holds the identifier, so
+=list-buffers= and =ibuffer= show the project in their Dir column.
+
+A GitLab web URL opens its own display buffer through
+=browse-url-default-handlers=.  The option
+=gitlab-browse-url-handler= turns that behavior off.
+
+** Refresh
+
+A display buffer polls in the background.  =gitlab-refresh-interval=
+sets the normal interval and =gitlab-refresh-fast-interval= applies
+while a status still changes.  =gitlab-refresh-visible-only= stops
+polling for a buffer in no window, and
+=gitlab-refresh-finished-pipelines= stops polling a finished
+pipeline.  =M-x revert-buffer= always fetches.
 
 * Optional layers
 
 ** Evil
 
-The key bindings install themselves.  If evil is on the load path and
-something loads it, =gitlab-modes= loads =gitlab-evil= and enables
-=gitlab-evil-mode=.  No extra line is necessary.  To keep the bindings
-off, set the option before evil loads:
+If evil is on the load path, =gitlab-modes= loads =gitlab-evil= and
+enables the bindings when evil loads.  Set =gitlab-evil-auto-enable=
+to nil before evil loads to keep them off, or load =gitlab-evil= and
+enable =gitlab-evil-mode= by hand.
 
-#+begin_src elisp
-(setq gitlab-evil-auto-enable nil)
-#+end_src
-
-A user can still turn the bindings on by hand:
-
-#+begin_src elisp
-(require 'gitlab-evil)
-(gitlab-evil-mode 1)
-#+end_src
-
-The mode binds commands in normal state and leaves the evil motions
-alone.  A visual selection of list rows followed by =y= copies their
-IDs.  In a list buffer =TAB= expands the row at point and =S= sorts the
-table.
-
-Each key that evil already binds goes through a key remap of the evil
-command, for example =[remap evil-ret]= for the row open command.  A
-remap follows the command and not the key, so a user who moves
-=evil-ret= to another key keeps the row open command on the new key.
-A key with no evil command, such as =gr=, stays a plain key binding.
-=o= takes the =evil-open-below= remap in a detail buffer and in a
-list buffer, so it opens the object at point in another window.  A
-job log leaves =o= alone.
-=r= and =R= refresh through =revert-buffer-quick=, so they ask for
-less confirmation than =gr=.
+The bindings use normal state and leave the evil motions alone.  A
+visual selection of list rows followed by =y= copies their IDs.  A key
+that evil already owns goes through a command remap, so a moved
+=evil-ret= keeps the GitLab command on its new key.
 
 ** Org links
 
@@ -784,26 +211,17 @@ less confirmation than =gr=.
 #+end_src
 
 The file registers =gitlab-mr:=, =gitlab-work-item:=,
-=gitlab-pipeline:= and =gitlab-job:= link types.  =org-store-link= in a
-display buffer produces the matching link.  HTML, markdown and LaTeX
-export write a web URL when the project is known.  Every other backend
-writes the URL after the description text.
-
-A path names its project when it holds one, with the sigil of the
-bookmark identifier:
+=gitlab-pipeline:= and =gitlab-job:= link types.  =org-store-link= in
+a display buffer produces the matching link:
 
 #+begin_example
 [[gitlab-mr:group/project!12][Fix the dialog]]
-[[gitlab-work-item:group/project%12][Fix the dialog]]
 [[gitlab-pipeline:group/project#1001][Run]]
-[[gitlab-job:group/project&5001][Log]]
 #+end_example
 
-A project of another instance carries its host, for example
-=group/project@gitlab.example.com!12=, so the export links to that
-instance.  A bare ID keeps its meaning and reads the project from
-=gitlab-repository= or from the buffer that opens the link.  A point on
-a job row of a pipeline buffer stores a =gitlab-job:= link to that job.
+HTML, markdown and LaTeX export write a web URL when the project is
+known.  Every other backend writes the URL after the description
+text.
 
 ** Xref
 
@@ -812,45 +230,38 @@ a job row of a pipeline buffer stores a =gitlab-job:= link to that job.
 #+end_src
 
 =M-.= opens =mr:12=, =work-item:12=, =pipeline:1001= or =job:5001=.
-In a display buffer the text properties win, so a job row opens its
-log without a typed prefix.
+A project form such as =mr:group/project!12= names the project, and a
+form with =@HOST= names the instance.
 
-An identifier names its project when it holds one, for example
-=mr:group/project!12= or =work-item:group/project%12=, and its
-instance when the project carries a host.  Completion writes the
-project form when the project is known.
+* Documentation in the source
 
-* Nix
+Each source file carries a =;;; Commentary= block with the details of
+its own layer:
 
-=flake.nix= is a =nagy.emacs= configuration of =github:nagy/common=,
-which supplies =melpaBuild=, the ERT run in the package's check phase, the
-lint gate and the development shell.  Name, version, description,
-licence, homepage and maintainers come from the header of
-=gitlab-modes.el=, and the store path of =glab= from the
-=NIX-EMACS-PROGRAM= annotation above =gitlab-program=.
+- =gitlab-mode.el=: display, keys, faces, links, refresh, bookmarks,
+  navigation and list behavior.
+- =gitlab-merge-request.el=, =gitlab-work-item.el= and
+  =gitlab-pipeline.el=: the list and detail buffers of each resource,
+  including the job log.
+- =gitlab-git.el=: local Git reads and the Magit views.
+- =gitlab-cli.el=, =gitlab-data.el= and =gitlab-read.el=: transport,
+  data entry points, identifiers and completion.
+- =gitlab-evil.el=, =ol-gitlab.el=, =gitlab-xref.el= and
+  =gitlab-export.el=: the optional layers and the JSON export.
+
+* Development
 
 #+begin_src sh
 nix build          # package; its check phase runs the tests
 nix flake check    # package, package-lint, checkdoc, treefmt
 nix fmt            # nixfmt via treefmt
-nix develop        # emacs with evil, magit, magit-section and glab
+nix develop        # Emacs with evil, magit, magit-section and glab
 #+end_src
 
-* Tests
-
-The ERT suite runs offline.  Every request runs =test/mock-glab=, which
-reads JSON from =test/fixtures=.  No test opens a network connection.
-
-#+begin_src sh
-emacs --batch -L . -L test -L "$EVIL" \
-  -l gitlab-test-helper.el \
-  $(printf -- '-l %s ' test/*-test.el) \
-  -f ert-run-tests-batch-and-exit
-#+end_src
-
-Set =EVIL= to the directory that holds =evil.el=, and make sure that
-=magit-section= and the packages it requires are on the load path.  All
-other tests run without evil.
+The ERT suite runs offline.  =test/mock-glab= answers from
+=test/fixtures=, and no test opens a network connection.  See
+=AGENTS.md= for the architecture, the test command and the dependency
+rules.
 
 * License
 

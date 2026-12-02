@@ -59,6 +59,13 @@
 ;; The variable `gitlab-cli-response-text' carries the raw stdout of
 ;; the asynchronous answer into its SUCCESS callback, so a caller can
 ;; keep the exact glab text next to the decoded value.
+;;
+;; The host stays out of the name for `gitlab-cli-default-host', which
+;; defaults to gitlab.com.  A project of another instance passes
+;; https://HOST/PATH to glab --repo.  A host of an HTTP or HTTPS URL
+;; keeps its port, so an instance on a port keeps its own name and its
+;; own --repo URL.  The port of an ssh:// URL stays out, because it
+;; serves SSH and not the web interface.
 
 ;;; Code:
 

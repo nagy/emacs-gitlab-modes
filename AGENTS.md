@@ -10,9 +10,10 @@ and never blocks Emacs.
 The package reads GitLab with the `glab` command line program.  Emacs
 31.1 or later.  License: AGPL-3.0-or-later.
 
-Read `README.org` for the commands, the keys, the options and the
-faces.  Each source file carries a `;;; Commentary` block that states
-the design of its own layer.
+Read `README.org` for the overview, the install steps, the essential
+keys and the concepts.  Each source file carries a `;;; Commentary`
+block that states the design of its own layer and the user-facing
+behavior of its options, keys and commands.
 
 ## Layout
 
@@ -200,6 +201,9 @@ library.  Each one registers itself at its own load.
 - Write a function docstring in the imperative.  Write a variable
   docstring as a noun phrase.  Start a flag docstring with `When
   non-nil, ...`.  checkdoc enforces the form.
+- Keep `README.org` an entrypoint.  A full description of an option,
+  a key or a behavior lives in the `;;; Commentary` of the file that
+  owns it, and the README points there.
 
 ## Testing
 

@@ -44,6 +44,12 @@
 ;; The cache serves prompts, not display buffers.  Display buffers
 ;; fetch fresh data on every refresh; the cache answers repeated
 ;; completion requests for `gitlab-cache-ttl' seconds.
+;;
+;; `gitlab-data-identifier' spells one object with the sigil of its
+;; kind: ! for a merge request, % for a work item, # for a pipeline
+;; and & for a job.  A project path and an optional @HOST precede the
+;; sigil, so a bookmark, an Org link and an xref identifier share one
+;; syntax.
 
 ;;; Code:
 

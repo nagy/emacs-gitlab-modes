@@ -46,6 +46,14 @@
 ;; `gitlab-repositories', the projects of this session, and from the
 ;; project of the current directory, and it answers in the PATH or
 ;; PATH@HOST spelling.
+;;
+;; A merge request candidate is !IID, a work item candidate %IID, a
+;; pipeline candidate #ID and a job candidate the plain job ID.  The
+;; identifier candidates sort by their number, so #1000 follows #999.
+;; Each prompt names its own history, such as
+;; `gitlab-read-merge-request-history' and
+;; `gitlab-read-repository-history', so `savehist-mode' restores the
+;; answers of one session in the next one.
 
 ;;; Code:
 

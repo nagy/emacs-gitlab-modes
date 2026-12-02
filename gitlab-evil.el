@@ -80,6 +80,9 @@
 ;; `revert-buffer-quick', so a refresh asks for less confirmation than
 ;; a plain `revert-buffer'.  A display buffer takes no text edit, so
 ;; the replace commands have no meaning here.
+;;
+;; In a detail buffer and in the normal state of a list buffer, y
+;; exports the JSON of the view through `gitlab-export-json'.
 
 ;;; Code:
 
