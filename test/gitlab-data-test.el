@@ -132,6 +132,23 @@
       (gitlab-merge-request-list-async #'ignore #'ignore nil nil)
       (should-not (nth 1 request)))))
 
+(ert-deftest gitlab-data-web-collection-url ()
+  "A collection URL names the project or the group page."
+  (should (equal "https://gitlab.com/group/project/-/merge_requests"
+                 (gitlab-web-collection-url 'merge-request "group/project")))
+  (should (equal "https://gitlab.com/groups/group/sub/-/merge_requests"
+                 (gitlab-web-collection-url
+                  'merge-request "group/sub" 'group)))
+  (should (equal "https://gitlab.example.com/group/project/-/pipelines"
+                 (gitlab-web-collection-url
+                  'pipeline "group/project@gitlab.example.com")))
+  (let ((gitlab-web-base-url "https://gitlab.example.com/"))
+    (should (equal "https://gitlab.example.com/groups/group/sub/-/work_items"
+                   (gitlab-web-collection-url
+                    'work-item "group/sub" 'group))))
+  (should-not (gitlab-web-collection-url 'merge-request nil))
+  (should-not (gitlab-web-collection-url 'pipeline "group/sub" 'group)))
+
 (ert-deftest gitlab-list-cache ()
   "A cached list keeps its answer until the cache is cleared."
   (gitlab-test-with-environment

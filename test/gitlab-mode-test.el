@@ -1509,6 +1509,21 @@ alone and adds the child rows after the sort."
                      (work-item "8" "a/b@gitlab.example.com"))
                    (nreverse calls)))))
 
+(ert-deftest gitlab-mode-open-web-builds-from-context ()
+  "The fallback names the context when the buffer holds no repository."
+  (gitlab-test-with-environment
+   (with-temp-buffer
+     (gitlab-detail-mode)
+     (setq-local gitlab--kind 'merge-request)
+     (setq-local gitlab--id "12")
+     (setq-local gitlab--context "group/project")
+     (setq-local gitlab-repository nil)
+     (cl-letf (((symbol-function 'browse-url)
+                (lambda (url &rest _arguments) url)))
+       (should (equal (gitlab-open-web)
+                      (concat "https://gitlab.com/group/project"
+                              "/-/merge_requests/12")))))))
+
 (ert-deftest gitlab-mode-browse-url-handler-option ()
   "The option adds and removes the `browse-url' entry."
   (let ((browse-url-default-handlers (copy-sequence

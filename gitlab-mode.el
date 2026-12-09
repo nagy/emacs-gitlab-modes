@@ -2310,7 +2310,8 @@ buffer and on a list row."
   (let ((url (or (and gitlab--last-data
                       (gitlab-data-field "web_url" gitlab--last-data))
                  (and gitlab--id
-                      (gitlab-web-url gitlab--kind gitlab--id)))))
+                      (gitlab-web-url gitlab--kind gitlab--id
+                                      gitlab--context)))))
     (if url
         (browse-url url)
       (user-error "No web URL for this buffer"))))

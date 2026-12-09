@@ -11,6 +11,14 @@
     };
     # The house Emacs package build, ERT run, lint gate and formatter.
     common.url = "github:nagy/common";
+    # Optional buffer URL integration, built by this house too.
+    buffer-url = {
+      url = "github:nagy/emacs-buffer-url";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.common.follows = "common";
+      inputs.flake-parts.follows = "flake-parts";
+      inputs.treefmt-nix.follows = "treefmt-nix";
+    };
   };
 
   outputs =
@@ -34,7 +42,12 @@
       systems = [ "x86_64-linux" ];
 
       perSystem =
-        { config, pkgs, ... }:
+        {
+          config,
+          pkgs,
+          system,
+          ...
+        }:
         {
           # Name, version, description, licence, homepage and maintainers come
           # from the header of gitlab-modes.el, and the glab store path from the
@@ -50,10 +63,14 @@
             # installs with the package for every user.
             packageRequires = [ pkgs.emacsPackages.magit-section ];
 
-            # gitlab-evil.el is optional: it `require's evil, so the build and
-            # the ERT run need it, but the installed package must not pull evil
-            # into another user's environment.
-            buildRequires = [ pkgs.emacsPackages.evil ];
+            # gitlab-evil.el and gitlab-buffer-url.el are optional: they
+            # `require' evil and buffer-url, so the build and the ERT run need
+            # those, but the installed package must not pull either into another
+            # user's environment.
+            buildRequires = [
+              pkgs.emacsPackages.evil
+              inputs.buffer-url.packages.${system}.default
+            ];
 
             # The local Git tests build scratch repositories in a temporary
             # HOME, so the check phase gets the git program and a writable home

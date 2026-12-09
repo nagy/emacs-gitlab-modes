@@ -50,6 +50,10 @@
 ;; and & for a job.  A project path and an optional @HOST precede the
 ;; sigil, so a bookmark, an Org link and an xref identifier share one
 ;; syntax.
+;;
+;; `gitlab-web-url' names one object on the web interface, and
+;; `gitlab-web-collection-url' names the page of a collection.  A
+;; display layer reports them through its own optional provider.
 
 ;;; Code:
 
@@ -688,6 +692,25 @@ object."
 
 ;;; Web URLs
 
+(defun gitlab-web--section (kind)
+  "Return the web section of KIND.
+KIND is `merge-request', `pipeline', `job', `commit' or `work-item'.
+A kind outside the list signals `gitlab-error'."
+  (declare (pure t) (side-effect-free t))
+  (or (alist-get kind '((merge-request . "merge_requests")
+                        (pipeline . "pipelines")
+                        (job . "jobs")
+                        (commit . "commit")
+                        (work-item . "work_items")))
+      (signal 'gitlab-error (list (format "Unknown GitLab kind: %S" kind)))))
+
+(defun gitlab-web--base-url (host)
+  "Return the web base URL of HOST, or of the default instance."
+  (declare (side-effect-free t))
+  (if host
+      (format "https://%s" host)
+    (string-trim-right gitlab-web-base-url "/")))
+
 (defun gitlab-web-url (kind id &optional repository)
   "Return a GitLab web URL for KIND and ID, or nil.
 KIND is `merge-request', `pipeline', `job', `commit' or `work-item'.
@@ -702,20 +725,27 @@ and `gitlab-web-base-url' serves the default one."
          (host (car split))
          (path (cdr split)))
     (when (and path (not (string-empty-p path)))
-      (let ((base (if host
-                      (format "https://%s" host)
-                    (string-trim-right gitlab-web-base-url "/")))
-            (section (pcase kind
-                       ('merge-request "merge_requests")
-                       ('pipeline "pipelines")
-                       ('job "jobs")
-                       ('commit "commit")
-                       ('work-item "work_items")
-                       (_ (signal 'gitlab-error
-                                  (list (format "Unknown GitLab kind: %S"
-                                                kind)))))))
-        (format "%s/%s/-/%s/%s" base path section
-                (gitlab-data-id-string id))))))
+      (format "%s/%s/-/%s/%s" (gitlab-web--base-url host) path
+              (gitlab-web--section kind)
+              (gitlab-data-id-string id)))))
+
+(defun gitlab-web-collection-url (kind context &optional group)
+  "Return the web URL of the collection of KIND in CONTEXT, or nil.
+KIND is `merge-request', `pipeline' or `work-item'.  CONTEXT is a
+project, or a group when GROUP is non-nil, in the PATH or PATH@HOST
+spelling.  Return nil for a group pipeline, because a pipeline has
+no group collection.  The URL carries no query parameters, so the
+fetch arguments and the sort order of a list buffer never change
+it."
+  (declare (side-effect-free t))
+  (let* ((split (gitlab-cli-repository-split context))
+         (host (car split))
+         (path (cdr split)))
+    (when (and path (not (string-empty-p path))
+               (not (and group (eq kind 'pipeline))))
+      (format "%s/%s%s/-/%s" (gitlab-web--base-url host)
+              (if group "groups/" "") path
+              (gitlab-web--section kind)))))
 
 (provide 'gitlab-data)
 

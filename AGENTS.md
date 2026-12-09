@@ -36,6 +36,7 @@ behavior of its options, keys and commands.
 - `gitlab-read.el`: completion of IDs, projects and groups.
 - `gitlab-export.el`: JSON export of the current display buffer.
 - `gitlab-evil.el`: optional evil key layer.
+- `gitlab-buffer-url.el`: optional buffer URL provider.
 - `ol-gitlab.el`: optional Org link types.
 - `gitlab-xref.el`: optional xref backend.
 - `test/`: `*-test.el` suites, `mock-glab`, the helper library and
@@ -57,9 +58,9 @@ behavior of its options, keys and commands.
   carries the same package.
 - `nix build`: the package only; its check phase still runs the ERT
   suite.
-- `nix develop -c emacs`: fast loop.  The shell carries evil, magit,
-  magit-section, glab and git, so a fixture keeps its portable
-  `#!/usr/bin/env bash` line and the suite still runs.
+- `nix develop -c emacs`: fast loop.  The shell carries evil,
+  buffer-url, magit, magit-section, glab and git, so a fixture keeps
+  its portable `#!/usr/bin/env bash` line and the suite still runs.
 - `nix fmt`: nixfmt through treefmt.  Never run nixfmt directly.
 
 ## Architecture
@@ -91,8 +92,8 @@ function, an inserter hook and a buffer namer.
 
 ### Optional layers
 
-`gitlab-evil`, `ol-gitlab` and `gitlab-xref` stay out of the entry
-library.  Each one registers itself at its own load.
+`gitlab-evil`, `gitlab-buffer-url`, `ol-gitlab` and `gitlab-xref` stay
+out of the entry library.  Each one registers itself at its own load.
 
 ## Rules
 
@@ -152,8 +153,8 @@ library.  Each one registers itself at its own load.
 - A dependency goes to the `nagy.emacs` option that matches its role:
   `packageRequires` for what `Package-Requires` declares
   (magit-section), `buildRequires` for a layer the build and the suite
-  compile but no user installs (evil), `checkInputs` for a program or
-  setup hook the check phase needs (git, a writable home),
+  compile but no user installs (evil, buffer-url), `checkInputs` for a
+  program or setup hook the check phase needs (git, a writable home),
   `devShell.extraPackages` for an optional provider only a human loads
   (Magit).
 - Metadata belongs in the header of `gitlab-modes.el`, not in
@@ -229,6 +230,7 @@ library.  Each one registers itself at its own load.
 | `magit-section` | required | the detail modes derive from `magit-section-mode` |
 | `glab` | required | the transport shells out to it, and the build bakes in its store path |
 | evil | optional | `gitlab-evil.el` and its suite only, never in `Package-Requires` |
+| buffer-url | optional | `gitlab-buffer-url.el` and its suite only, never in `Package-Requires` |
 | Magit | optional | the commit, changes and log views |
 | Org | optional | `ol-gitlab.el` |
 

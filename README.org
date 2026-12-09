@@ -35,6 +35,7 @@ A job log turns the section markers of a trace into headers:
 - =magit-section=, the section library of Magit 4
 - =glab=, authenticated for the GitLab instance
 - Optional: evil, for =gitlab-evil.el=
+- Optional: buffer-url, for =gitlab-buffer-url.el=
 - Optional: Org, for =ol-gitlab.el=
 - Optional: Magit, for the commit, changes and log views
 
@@ -204,6 +205,23 @@ visual selection of list rows followed by =y= copies their IDs.  A key
 that evil already owns goes through a command remap, so a moved
 =evil-ret= keeps the GitLab command on its new key.
 
+** Buffer URL
+
+#+begin_src elisp
+(require 'gitlab-buffer-url)
+#+end_src
+
+=buffer-url-get=, =buffer-url-copy= and =buffer-url-browse= then
+answer the web page of the buffer:
+
+- a merge request, work item or pipeline list: the page of its
+  project, or the page of its group for a group list.
+- a detail buffer: the page of its object.
+- a job log: the page of its job.
+
+The URL carries no fetch arguments and no sort order, so a list never
+answers a search page.
+
 ** Org links
 
 #+begin_src elisp
@@ -246,8 +264,9 @@ its own layer:
 - =gitlab-git.el=: local Git reads and the Magit views.
 - =gitlab-cli.el=, =gitlab-data.el= and =gitlab-read.el=: transport,
   data entry points, identifiers and completion.
-- =gitlab-evil.el=, =ol-gitlab.el=, =gitlab-xref.el= and
-  =gitlab-export.el=: the optional layers and the JSON export.
+- =gitlab-evil.el=, =gitlab-buffer-url.el=, =ol-gitlab.el=,
+  =gitlab-xref.el= and =gitlab-export.el=: the optional layers and the
+  JSON export.
 
 * Development
 
@@ -255,7 +274,7 @@ its own layer:
 nix build          # package; its check phase runs the tests
 nix flake check    # package, package-lint, checkdoc, treefmt
 nix fmt            # nixfmt via treefmt
-nix develop        # Emacs with evil, magit, magit-section and glab
+nix develop        # Emacs with evil, buffer-url, magit, magit-section and glab
 #+end_src
 
 The ERT suite runs offline.  =test/mock-glab= answers from

@@ -41,8 +41,9 @@
 ;;   M-x gitlab-export-json
 ;;
 ;; The optional layers keep their own libraries and stay out of this
-;; one: `gitlab-evil' adds evil bindings, `ol-gitlab' adds Org link
-;; types and `gitlab-xref' adds the xref backend.  The autoloaded form
+;; one: `gitlab-evil' adds evil bindings, `gitlab-buffer-url' reports
+;; the web URL of a display buffer, `ol-gitlab' adds Org link types and
+;; `gitlab-xref' adds the xref backend.  The autoloaded form
 ;; below loads the evil layer when evil loads and enables the bindings
 ;; unless the option `gitlab-evil-auto-enable' is nil.  The plain form
 ;; covers the other load order, when evil is already loaded.  A user
