@@ -114,9 +114,10 @@
 ;; the context, and a display command finds an open buffer by that
 ;; identity, so a renamed buffer stays reachable.
 ;;
-;; The faces inherit a standard face or a Magit face, so a theme that
-;; styles Magit styles GitLab too.  `gitlab-id' marks an identifier
-;; field and an account name, `gitlab-author' a user name,
+;; The faces inherit a standard face, a Magit face or a Marginalia
+;; face, so a theme that styles Magit or Marginalia styles GitLab too.
+;; `gitlab-id' marks an identifier field and an account name,
+;; `gitlab-author' a user name,
 ;; `gitlab-hash' a commit hash, `gitlab-branch' a branch, `gitlab-tag'
 ;; a tag, `gitlab-date' a timestamp and `gitlab-label' a label.
 ;; `gitlab-draft' marks the title of a draft merge request,
@@ -505,8 +506,11 @@ plain `setq' leaves the entry in the alist."
   :group 'gitlab)
 
 (defface gitlab-id
-  '((t :inherit font-lock-constant-face))
-  "Face of a GitLab identifier."
+  '((t :inherit marginalia-number))
+  "Face of a GitLab identifier.
+The face inherits `marginalia-number' and nothing else, so a theme
+that styles Marginalia numbers styles a GitLab ID too.  Marginalia
+stays optional, because Emacs ignores an undefined parent face."
   :group 'gitlab)
 
 (defface gitlab-hash
