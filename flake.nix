@@ -11,6 +11,16 @@
     };
     # The house Emacs package build, ERT run, lint gate and formatter.
     common.url = "github:nagy/common";
+    # The table mode that the list buffers derive from.  nixpkgs holds no
+    # such package, so it comes from its own flake; nixpkgs and the other
+    # inputs follow ours, so every package is built by one Emacs.
+    emacs-list-mode = {
+      url = "github:nagy/emacs-list-mode";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.common.follows = "common";
+      inputs.flake-parts.follows = "flake-parts";
+      inputs.treefmt-nix.follows = "treefmt-nix";
+    };
     # Optional buffer URL integration, built by this house too.
     buffer-url = {
       url = "github:nagy/emacs-buffer-url";
@@ -59,17 +69,25 @@
             name = "gitlab-modes";
 
             # `Package-Requires' declares magit-section, because the detail
-            # modes derive from `magit-section-mode'.  A dependency listed here
+            # modes derive from `magit-section-mode', and list-mode, because
+            # the list modes derive from it.  A dependency listed here
             # installs with the package for every user.
-            packageRequires = [ pkgs.emacsPackages.magit-section ];
+            packageRequires = [
+              inputs.emacs-list-mode.packages.${system}.default
+              pkgs.emacsPackages.magit-section
+            ];
 
             # gitlab-evil.el and gitlab-buffer-url.el are optional: they
             # `require' evil and buffer-url, so the build and the ERT run need
             # those, but the installed package must not pull either into another
-            # user's environment.
+            # user's environment.  list-mode repeats here: the wrapper of the
+            # dev shell descends into the `elpa' directory of a
+            # `buildRequires' package only, so a declared dependency alone is
+            # unloadable in `nix develop'.
             buildRequires = [
               pkgs.emacsPackages.evil
               inputs.buffer-url.packages.${system}.default
+              inputs.emacs-list-mode.packages.${system}.default
             ];
 
             # The local Git tests build scratch repositories in a temporary
@@ -96,7 +114,8 @@
               ''
                 (advice-add (quote package-initialize) :after
                   (lambda (&rest _)
-                    (push (cons (quote magit-section) (list (package-desc-create :name (quote magit-section) :version (quote (3 0 0)) :reqs nil :kind (quote single) :archive "stub" :summary "stub"))) package-alist)))
+                    (push (cons (quote magit-section) (list (package-desc-create :name (quote magit-section) :version (quote (3 0 0)) :reqs nil :kind (quote single) :archive "stub" :summary "stub"))) package-alist)
+                    (push (cons (quote list-mode) (list (package-desc-create :name (quote list-mode) :version (quote (0 1 0)) :reqs nil :kind (quote single) :archive "stub" :summary "stub"))) package-alist)))
               ''
             ];
 
