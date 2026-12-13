@@ -36,7 +36,7 @@
           (with-current-buffer buffer
             (string-match-p (regexp-quote text) (buffer-string)))))))
 
-(ert-deftest gitlab-pipeline-list-entries ()
+(ert-deftest gitlab-pipeline-list-rows ()
   "The pipeline list renders both pipelines."
   (gitlab-test-with-environment
    (let ((buffer (generate-new-buffer "*GitLab pipeline list test*")))
@@ -45,11 +45,12 @@
            (gitlab-pipeline-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
+                    (lambda () (= 2 (length list-mode-rows)))))
            (should (string-match-p "1003" (buffer-string)))
            (should (string-match-p "running" (buffer-string)))
            (should (string-match-p "feature-branch" (buffer-string))))
        (kill-buffer buffer)))))
+
 
 (ert-deftest gitlab-pipeline-list-thing-at-point-url ()
   "The url thing at point is the web URL of the pipeline row."
@@ -60,14 +61,14 @@
            (gitlab-pipeline-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
+                    (lambda () (= 2 (length list-mode-rows)))))
            (goto-char (point-min))
            (forward-line 1)
            (forward-char 3)
            (should (equal "https://gitlab.example/group/project/-/pipelines/1003"
                           (thing-at-point 'url)))
            (should (equal (gitlab-data-field
-                           "web_url" (gitlab-list--row-at-point))
+                           "web_url" (gitlab-list--data-at-point))
                           (thing-at-point 'url))))
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
@@ -89,24 +90,29 @@ The caller kills the buffer."
     (should (gitlab-test-wait
              (lambda ()
                (with-current-buffer buffer
-                 (= 2 (length tabulated-list-entries))))))
+                 (= 2 (length list-mode-rows))))))
     buffer))
 
 (defun gitlab-pipeline-tests--expand (buffer pipeline-id)
   "In BUFFER expand PIPELINE-ID and wait for the job rows."
   (with-current-buffer buffer
-    (gitlab-list-toggle-expansion pipeline-id))
+    (list-mode-goto-key-path (list pipeline-id))
+    (list-mode-toggle-row))
   (should (gitlab-test-wait
            (lambda ()
              (with-current-buffer buffer
-               (plist-get (gitlab-pipeline--jobs-state pipeline-id)
-                          :loaded)))))
+               (let ((state (gitlab-pipeline--jobs-state pipeline-id)))
+                 (and (plist-get state :loaded)
+                      (null (plist-get state :process))))))))
   buffer)
 
-(defun gitlab-pipeline-tests--row-ids (buffer)
-  "Return the row IDs of the rendered rows of BUFFER."
+
+(defun gitlab-pipeline-tests--row-keys (buffer)
+  "Return the keys of the printed rows of BUFFER, in display order."
   (with-current-buffer buffer
-    (mapcar #'car tabulated-list-entries)))
+    (mapcar (lambda (pair) (list-row-key (car pair)))
+            (list-mode-visible-rows))))
+
 
 (defun gitlab-pipeline-tests--detail-buffer (pipeline-id)
   "Return a rendered pipeline detail buffer for PIPELINE-ID."
@@ -133,7 +139,7 @@ The caller kills the buffer."
       (gitlab-list--refresh))
     (gitlab-test-wait
      (lambda () (with-current-buffer buffer
-                  (not (null tabulated-list-entries)))))
+                  (not (null list-mode-rows)))))
     buffer))
 
 (defun gitlab-pipeline-tests--plain-job-log-buffer (job-id name pipeline-id)
@@ -150,7 +156,9 @@ The caller kills the buffer."
     buffer))
 
 (ert-deftest gitlab-pipeline-list-expands-jobs ()
-  "TAB expands a pipeline row into five column job rows."
+  "A pipeline row expands into one row per job.
+The five columns of the list read the job, and the line of a child
+names the row of its pipeline."
   (gitlab-test-with-environment
    (let ((process-environment
           (cons gitlab-pipeline-tests--job-fixture process-environment))
@@ -161,28 +169,28 @@ The caller kills the buffer."
            (gitlab-pipeline-tests--expand buffer "1003")
            (with-current-buffer buffer
              (should (equal '("1004" "1003"
-                              ("1003" . "6001")
+                              ("1003" . "6003")
                               ("1003" . "6002")
-                              ("1003" . "6003"))
-                            (gitlab-pipeline-tests--row-ids buffer)))
+                              ("1003" . "6001"))
+                            (gitlab-pipeline-tests--row-keys buffer)))
              (should (string-match-p "unit-tests" (buffer-string)))
-             (let* ((entry (nth 2 tabulated-list-entries))
-                    (cells (gitlab-list--entry-cells entry)))
-               (should (equal "6001"
-                              (string-trim (substring-no-properties
-                                            (aref cells 0)))))
+             (list-mode-goto-key-path '("1003" ("1003" . "6001")))
+             (should (equal "1003"
+                            (list-row-key (list-mode-parent-row-at-point))))
+             (let* ((row (list-mode-row-at-point))
+                    (cells (list-row-cells row gitlab-pipeline-list-format)))
+               (should (equal "6001" (string-trim (substring-no-properties
+                                                   (aref cells 0)))))
                (should (equal "success" (aref cells 1)))
                (should (equal "unit-tests" (aref cells 2)))
                (should (equal "test" (aref cells 3)))
                (should (string-match-p "2026-11-04 09:57:40"
                                        (aref cells 4)))
-               (should (equal "1003"
-                              (get-text-property
-                               0 'gitlab-list-parent-id (aref cells 0))))
                (should (equal "6001"
                               (get-text-property 0 'gitlab-job-id
                                                  (aref cells 0)))))))
        (kill-buffer buffer)))))
+
 
 (ert-deftest gitlab-pipeline-list-job-row-commands ()
   "A job row copies its own ID and names the row of its pipeline."
@@ -196,33 +204,27 @@ The caller kills the buffer."
            (gitlab-pipeline-tests--expand buffer "1003")
            (with-current-buffer buffer
              (should (gitlab--goto-property 'gitlab-job-id "6002"))
-             (should (equal '(row . "1003") (gitlab--line-identity)))
+             (should (equal '(row "1003" ("1003" . "6002"))
+                            (gitlab--line-identity)))
              (should (equal "https://gitlab.example/group/project/-/jobs/6002"
                             (gitlab-list--thing-at-point-url)))
-             (should (equal '(job-row "6002" "1003")
+             (should (equal '(row "1003" ("1003" . "6002"))
                             (gitlab--bookmark-target)))
              (let ((kill-ring nil))
                (gitlab-list-copy-id)
                (should (equal "6002" (car kill-ring))))
-             (should (equal '("1004" "1003")
-                            (mapcar #'car (gitlab-list--children))))
-             ;; TAB on a child row leaves the pipeline expanded.
-             (gitlab-list-toggle-expansion)
-             (should (equal '("1004" "1003" ("1003" . "6001")
-                              ("1003" . "6002") ("1003" . "6003"))
-                            (gitlab-pipeline-tests--row-ids buffer)))
-             ;; TAB on the row of the pipeline collapses it.
-             (should (gitlab--goto-property 'tabulated-list-id "1003"))
-             (gitlab-list-toggle-expansion)
-             (should (equal '("1004" "1003")
-                            (gitlab-pipeline-tests--row-ids buffer)))))
+             (should (equal '(("1004" . nil) ("1003" . nil))
+                            (gitlab-list--children)))
+             ;; TAB on a leaf row signals, because it holds no child
+             ;; rows of its own.
+             (should-error (list-mode-toggle-row) :type 'user-error)))
        (kill-buffer buffer)))))
+
 
 (ert-deftest gitlab-pipeline-list-sort-keeps-jobs ()
   "A sort keeps the job rows behind the row of their pipeline.
-The descending direction reverses the predicate that
-`tabulated-list-print' sorts with, so the list layer sorts the
-parent rows alone and adds the child rows after the sort."
+The library sorts each sibling list, so the descending direction
+swaps the pipelines and never a job row with its pipeline."
   (gitlab-test-with-environment
    (let ((process-environment
           (cons gitlab-pipeline-tests--job-fixture process-environment))
@@ -233,7 +235,8 @@ parent rows alone and adds the child rows after the sort."
            (gitlab-pipeline-tests--expand buffer "1003")
            (gitlab-pipeline-tests--expand buffer "1004")
            (with-current-buffer buffer
-             (gitlab-list-sort 0)
+             (goto-char (point-min))
+             (list-mode-sort 0)
              (should (equal '("1003"
                               ("1003" . "6001")
                               ("1003" . "6002")
@@ -242,35 +245,43 @@ parent rows alone and adds the child rows after the sort."
                               ("1004" . "6001")
                               ("1004" . "6002")
                               ("1004" . "6003"))
-                            (gitlab-pipeline-tests--row-ids buffer)))
-             (gitlab-list-sort 0)
+                            (gitlab-pipeline-tests--row-keys buffer)))
+             (list-mode-sort 0)
              (should (equal '("1004"
-                              ("1004" . "6001")
-                              ("1004" . "6002")
                               ("1004" . "6003")
+                              ("1004" . "6002")
+                              ("1004" . "6001")
                               "1003"
-                              ("1003" . "6001")
+                              ("1003" . "6003")
                               ("1003" . "6002")
-                              ("1003" . "6003"))
-                            (gitlab-pipeline-tests--row-ids buffer)))))
+                              ("1003" . "6001"))
+                            (gitlab-pipeline-tests--row-keys buffer)))))
        (kill-buffer buffer)))))
 
+
 (ert-deftest gitlab-pipeline-list-jobs-error-row ()
-  "A failed jobs fetch reports the condition in a child row."
+  "A failed jobs fetch reports the condition in a child row.
+The error waits for a collection answer that changes the pipeline,
+so a failing endpoint never repeats in a loop."
   (gitlab-test-with-environment
    (let ((buffer nil))
      (unwind-protect
          (progn
            (setq buffer (gitlab-pipeline-tests--jobs-list-buffer))
            (with-current-buffer buffer
-             (gitlab-list--set-expanded "1003" t)
+             (list-mode-goto-key-path '("1003"))
+             (list-mode-toggle-row)
              (gitlab-pipeline--jobs-set "1003"
+                                        :process nil
+                                        :loaded nil
                                         :error '(error "Boom"))
-             (gitlab--render)
+             (list-mode-forget-children (list-mode-find-row "1003"))
+             (list-mode-reprint)
              (should (equal '("1004" "1003" (note . "1003"))
-                            (gitlab-pipeline-tests--row-ids buffer)))
+                            (gitlab-pipeline-tests--row-keys buffer)))
              (should (string-match-p "Jobs: Boom" (buffer-string)))))
        (kill-buffer buffer)))))
+
 
 (ert-deftest gitlab-pipeline-list-job-row-opens-log ()
   "RET on a job row opens the log of that job.
@@ -317,13 +328,50 @@ jobs without a user action."
                       (with-current-buffer buffer
                         (let ((state (gitlab-pipeline--jobs-state "1004")))
                           (and (= 2 (plist-get state :tick))
-                               (plist-get state :loaded)))))))
+                               (plist-get state :loaded)
+                               (null (plist-get state :process))))))))
            (with-current-buffer buffer
              (should (= 1 (plist-get (gitlab-pipeline--jobs-state "1003")
                                      :tick)))
              (should (plist-get (gitlab-pipeline--jobs-state "1003")
                                 :loaded))
-             (should (= 8 (length tabulated-list-entries)))))
+             (should (= 8 (length (list-mode-visible-rows))))))
+       (kill-buffer buffer)))))
+
+
+(ert-deftest gitlab-pipeline-list-retries-failed-jobs ()
+  "The next expansion retries a jobs answer that failed.
+The failure stays on the rows that the reader sees, so a transient
+error needs no refresh of the whole table."
+  (gitlab-test-with-environment
+   (let ((process-environment
+          (cons gitlab-pipeline-tests--job-fixture process-environment))
+         (buffer nil))
+     (unwind-protect
+         (progn
+           (setq buffer (gitlab-pipeline-tests--jobs-list-buffer))
+           (with-current-buffer buffer
+             (list-mode-goto-key-path '("1003"))
+             (list-mode-toggle-row)
+             (gitlab-pipeline--jobs-set "1003"
+                                        :process nil
+                                        :loaded nil
+                                        :error '(error "Boom"))
+             (list-mode-forget-children (list-mode-find-row "1003"))
+             (list-mode-reprint)
+             (should (string-match-p "Jobs: Boom" (buffer-string)))
+             ;; TAB collapses the row, and TAB again drops the failed
+             ;; answer and fetches it anew.
+             (list-mode-goto-key-path '("1003"))
+             (gitlab-pipeline-list-toggle-row)
+             (gitlab-pipeline-list-toggle-row))
+           (should (gitlab-test-wait
+                    (lambda ()
+                      (with-current-buffer buffer
+                        (plist-get (gitlab-pipeline--jobs-state "1003")
+                                   :loaded)))))
+           (with-current-buffer buffer
+             (should-not (string-match-p "Jobs: Boom" (buffer-string)))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-job-time-cell ()
@@ -1110,35 +1158,39 @@ stall the stream.  The next command reports the span again."
     (should (equal "step 1\nstep 2\n"
                    (gitlab-test-buffer-string (current-buffer))))))
 
-(ert-deftest gitlab-pipeline-entries-fields ()
+(ert-deftest gitlab-pipeline-list-cells ()
   "A pipeline row carries ID, status, ref and source."
   (let* ((data '(((id . 9)
                   (status . "success")
                   (ref . "main")
                   (source . "push")
                   (updated_at . "2026-10-31T20:57:30.763Z"))))
-         (entries (gitlab-pipeline--entries data))
-         (row (cadr (car entries))))
-    (should (equal "9" (car (car entries))))
-    (should (equal "9" (aref row 0)))
-    (should (equal "success" (aref row 1)))
-    (should (equal "main" (substring-no-properties (aref row 2))))
-    (should (eq 'gitlab-branch (get-text-property 0 'face (aref row 2))))
-    (should (equal "push" (aref row 3)))
-    (should (equal "2026-10-31 20:57:30" (aref row 4)))
-    (should (eq 'gitlab-date (get-text-property 0 'face (aref row 4))))))
+         (row (car (gitlab-pipeline--rows data)))
+         (cells (list-row-cells row gitlab-pipeline-list-format)))
+    (should (equal "9" (gitlab-list-row-id row)))
+    (should (equal "9" (aref cells 0)))
+    (should (equal "success" (aref cells 1)))
+    (should (equal "main" (substring-no-properties (aref cells 2))))
+    (should (eq 'gitlab-branch (get-text-property 0 'face (aref cells 2))))
+    (should (equal "push" (aref cells 3)))
+    (should (equal "2026-10-31 20:57:30" (aref cells 4)))
+    (should (eq 'gitlab-date (get-text-property 0 'face (aref cells 4))))))
 
-(ert-deftest gitlab-pipeline-entries-tag-ref ()
+
+(ert-deftest gitlab-pipeline-list-tag-ref ()
   "A pipeline that runs on a tag marks its ref a tag."
   (let* ((data '(((id . 9) (status . "success")
                   (ref . "v1.0") (tag . t))))
-         (row (cadr (car (gitlab-pipeline--entries data)))))
-    (should (equal "v1.0" (substring-no-properties (aref row 2))))
-    (should (eq 'gitlab-tag (get-text-property 0 'face (aref row 2)))))
+         (cells (list-row-cells (car (gitlab-pipeline--rows data))
+                                gitlab-pipeline-list-format)))
+    (should (equal "v1.0" (substring-no-properties (aref cells 2))))
+    (should (eq 'gitlab-tag (get-text-property 0 'face (aref cells 2)))))
   (let* ((data '(((id . 10) (status . "success")
                   (ref . "main") (tag . :false))))
-         (row (cadr (car (gitlab-pipeline--entries data)))))
-    (should (eq 'gitlab-branch (get-text-property 0 'face (aref row 2))))))
+         (cells (list-row-cells (car (gitlab-pipeline--rows data))
+                                gitlab-pipeline-list-format)))
+    (should (eq 'gitlab-branch (get-text-property 0 'face (aref cells 2))))))
+
 
 (ert-deftest gitlab-pipeline-job-log-list-buffers-directory ()
   "A job log names its job, and its project when one is set."

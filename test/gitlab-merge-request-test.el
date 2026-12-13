@@ -42,7 +42,22 @@
          (set-buffer-modified-p nil))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-merge-request-list-entries ()
+(defun gitlab-merge-request-tests--cells (data &optional index)
+  "Return the cells of DATA, of the row at INDEX when INDEX is non-nil.
+The row list comes from `gitlab-merge-request--rows', so a test
+reads the same rows that the table prints."
+  (let ((rows (if index
+                  (list (nth index (gitlab-merge-request--rows data)))
+                (gitlab-merge-request--rows data))))
+    (mapcar (lambda (row)
+              (list-row-cells row gitlab-merge-request-list-format))
+            rows)))
+
+(defun gitlab-merge-request-tests--keys (data)
+  "Return the row keys of DATA."
+  (mapcar #'list-row-key (gitlab-merge-request--rows data)))
+
+(ert-deftest gitlab-merge-request-list-rows ()
   "The list renders both merge requests."
   (gitlab-test-with-environment
    (let ((buffer (generate-new-buffer "*GitLab MR list test*")))
@@ -51,8 +66,8 @@
            (gitlab-merge-request-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
-           (should (= 2 (length gitlab-list--rows)))
+                    (lambda () (= 2 (length list-mode-rows)))))
+           (should (= 2 (length list-mode-rows)))
            (should (string-match-p "!12" (buffer-string)))
            (should (string-match-p "Add the export dialog" (buffer-string)))
            (should (string-match-p "closed" (buffer-string))))
@@ -74,14 +89,14 @@
            (gitlab-merge-request-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
+                    (lambda () (= 2 (length list-mode-rows)))))
            (goto-char (point-min))
            (forward-line 1)
            (forward-char 3)
            (should (equal "https://gitlab.example/group/project/-/merge_requests/13"
                           (thing-at-point 'url)))
            (should (equal (gitlab-data-field
-                           "web_url" (gitlab-list--row-at-point))
+                           "web_url" (gitlab-list--data-at-point))
                           (thing-at-point 'url))))
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
@@ -194,10 +209,10 @@
              (gitlab-merge-request-list-mode)
              (gitlab-list--refresh)
              (should (gitlab-test-wait
-                      (lambda () (= 2 (length tabulated-list-entries)))))
+                      (lambda () (= 2 (length list-mode-rows)))))
              (goto-char (point-min))
-             (forward-line 1)
-             (forward-char 3))
+             (should (search-forward "!13" nil t))
+             (backward-char 1))
            (cl-letf (((symbol-function 'yes-or-no-p)
                       (lambda (format-string &rest arguments)
                         (setq prompt (apply #'format format-string arguments))
@@ -224,7 +239,7 @@
            (gitlab-merge-request-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
+                    (lambda () (= 2 (length list-mode-rows)))))
            (goto-char (point-min))
            (forward-line 1)
            (should (equal "13" (gitlab-data-id-string
@@ -372,7 +387,7 @@
              (should (equal "Looks good to me." (gitlab--line-text)))))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-merge-request-entries-fields ()
+(ert-deftest gitlab-merge-request-list-cells ()
   "A list row carries the IID, state and branch columns."
   (let* ((gitlab-show-author-username t)
          (data '(((iid . 7)
@@ -383,9 +398,8 @@
                   (target_branch . "main")
                   (labels . ("UX"))
                   (updated_at . "2026-10-31T20:57:30.763Z"))))
-         (entries (gitlab-merge-request--entries data))
-         (row (cadr (car entries))))
-    (should (equal "7" (car (car entries))))
+         (row (car (gitlab-merge-request-tests--cells data))))
+    (should (equal "7" (car (gitlab-merge-request-tests--keys data))))
     (should (equal "!7" (aref row 0)))
     (should (equal "Seven" (aref row 1)))
     (should (equal "Alice (@alice)" (substring-no-properties (aref row 3))))
@@ -401,10 +415,10 @@
     (let ((gitlab-show-author-username nil))
       (should (equal "Alice"
                      (substring-no-properties
-                      (aref (cadr (car (gitlab-merge-request--entries data)))
+                      (aref (car (gitlab-merge-request-tests--cells data))
                             3)))))))
 
-(ert-deftest gitlab-merge-request-entries-conflict-state ()
+(ert-deftest gitlab-merge-request-list-cells-conflict-state ()
   "A conflicted merge request marks its State cell."
   (let* ((data '(((iid . 7) (title . "Seven") (state . "opened")
                   (has_conflicts . nil) (merge_status . "can_be_merged"))
@@ -415,8 +429,8 @@
                   (merge_status . "cannot_be_merged_recheck"))
                  ((iid . 10) (title . "Ten") (state . "closed")
                   (has_conflicts . :false))))
-         (entries (gitlab-merge-request--entries data))
-         (states (mapcar (lambda (entry) (aref (cadr entry) 2)) entries)))
+         (states (mapcar (lambda (cells) (aref cells 2))
+                         (gitlab-merge-request-tests--cells data))))
     (should (equal '("opened"
                      "opened \u26a0"
                      "opened \u26a0"
@@ -427,7 +441,7 @@
     (should (eq 'gitlab-status-closed (get-text-property 0 'face (nth 3 states))))
     (should-not (get-text-property 6 'face (nth 3 states)))))
 
-(ert-deftest gitlab-merge-request-entries-behind-state ()
+(ert-deftest gitlab-merge-request-list-cells-behind-state ()
   "A merge request behind its target marks its State cell."
   (let* ((gitlab-merge-request-show-behind nil)
          (data '(((iid . 7) (title . "Seven") (state . "opened")
@@ -439,8 +453,8 @@
     (let ((gitlab-merge-request--behind (make-hash-table :test #'equal)))
       (puthash '("7" . "aaa") t gitlab-merge-request--behind)
       (puthash '("8" . "bbb") t gitlab-merge-request--behind)
-      (let* ((entries (gitlab-merge-request--entries data))
-             (states (mapcar (lambda (entry) (aref (cadr entry) 2)) entries)))
+      (let ((states (mapcar (lambda (cells) (aref cells 2))
+                            (gitlab-merge-request-tests--cells data))))
         (should (equal '("opened \u2193" "opened \u26a0 \u2193" "closed")
                        (mapcar #'substring-no-properties states)))
         (should (eq 'gitlab-status-opened
@@ -485,15 +499,15 @@ holds the head commit, so an unchanged row reads no Git ref twice.
         (gitlab-merge-request--check-behind data))
       (should (equal data asked)))))
 
-(ert-deftest gitlab-merge-request-entries-draft-title ()
+(ert-deftest gitlab-merge-request-list-cells-draft-title ()
   "A draft merge request prints its title with the draft face."
   (let* ((data '(((iid . 7) (title . "Seven") (draft . nil))
                  ((iid . 8) (title . "Draft: Eight") (draft . t))
                  ((iid . 9) (title . "Nine") (draft . :false))))
-         (entries (gitlab-merge-request--entries data))
-         (draft (aref (cadr (nth 1 entries)) 1))
-         (open (aref (cadr (nth 0 entries)) 1))
-         (false (aref (cadr (nth 2 entries)) 1)))
+         (cells (gitlab-merge-request-tests--cells data))
+         (draft (aref (nth 1 cells) 1))
+         (open (aref (nth 0 cells) 1))
+         (false (aref (nth 2 cells) 1)))
     (should (equal "Draft: Eight" draft))
     (should (eq 'gitlab-draft (get-text-property 0 'face draft)))
     (should-not (get-text-property 0 'face open))
@@ -679,7 +693,7 @@ request of another project opens the list of that project."
       (gitlab-list--refresh))
     (gitlab-test-wait
      (lambda () (with-current-buffer buffer
-                  (not (null tabulated-list-entries)))))
+                  (not (null list-mode-rows)))))
     buffer))
 
 (ert-deftest gitlab-merge-request-detail-sibling ()
@@ -708,7 +722,7 @@ request of another project opens the list of that project."
            (should-error (gitlab-next-sibling) :type 'user-error))
        (kill-buffer detail)))))
 
-(ert-deftest gitlab-merge-request-group-entries ()
+(ert-deftest gitlab-merge-request-group-rows ()
   "A group row keeps its project in the row ID and the leftmost cell."
   (gitlab-test-with-environment
    (let ((data
@@ -725,15 +739,12 @@ request of another project opens the list of that project."
      (with-temp-buffer
        (setq-local gitlab--scope 'group)
        (setq-local gitlab--context "group")
-       (let* ((entries (gitlab-merge-request--entries data))
-              (first (cadr (car entries)))
-              (second (cadr (cadr entries))))
+       (let* ((cells (gitlab-merge-request-tests--cells data))
+              (first (nth 0 cells))
+              (second (nth 1 cells)))
          (should (equal '("group/project@gitlab.example.com!12"
                           "other/project@gitlab.example.com!12")
-                        (mapcar #'car entries)))
-         (should (equal '("group/project@gitlab.example.com!12"
-                          "other/project@gitlab.example.com!12")
-                        (mapcar #'car (gitlab-merge-request--rows data))))
+                        (gitlab-merge-request-tests--keys data)))
          (should (equal "group/project@gitlab.example.com" (aref first 0)))
          (should (equal "other/project@gitlab.example.com" (aref second 0)))
          (should (equal "!12" (aref first 1)))
@@ -742,7 +753,7 @@ request of another project opens the list of that project."
                                            (aref first 1))))
          (should (= 8 (length first))))))))
 
-(ert-deftest gitlab-merge-request-group-entries-project-list ()
+(ert-deftest gitlab-merge-request-group-rows-project-list ()
   "A project row keeps the bare IID and no project cell."
   (gitlab-test-with-environment
    (let ((data '(((iid . 12) (title . "Fix") (state . "opened")
@@ -751,9 +762,8 @@ request of another project opens the list of that project."
                   (labels) (updated_at . "2026-10-31T20:57:30Z")))))
      (with-temp-buffer
        (setq-local gitlab--scope nil)
-       (let* ((entries (gitlab-merge-request--entries data))
-              (row (cadr (car entries))))
-         (should (equal "12" (car (car entries))))
+       (let ((row (car (gitlab-merge-request-tests--cells data))))
+         (should (equal "12" (car (gitlab-merge-request-tests--keys data))))
          (should (equal "!12" (aref row 0)))
          (should (= 7 (length row))))))))
 
@@ -775,92 +785,80 @@ request of another project opens the list of that project."
   (should-not (command-modes #'gitlab-list-merge-requests))
   (should-not (command-modes #'gitlab-display-merge-request)))
 
-(defun gitlab-merge-request-tests--commit-lines (ids)
-  "Insert one table line per ID of IDS and activate the region.
-Each line carries `tabulated-list-id' as `tabulated-list-print-entry'
-writes it, so the helpers read the rows of a list buffer without a
-fetch."
-  (dolist (id ids)
-    (let ((inhibit-read-only t))
-      (insert (propertize
-               (format "  %s\n" (if (consp id) (cdr id) id))
-               'tabulated-list-id id))))
-  (set-mark (point-min))
-  (goto-char (point-max))
-  (activate-mark))
+
+
 
 (ert-deftest gitlab-merge-request-region-rows ()
   "The region answers its commit rows and skips the rows that hold none."
-  (with-temp-buffer
-    (gitlab-merge-request-list-mode)
-    (gitlab-merge-request-tests--commit-lines
-     '((note . "7") ("7" . "aaa") "8" ("7" . "bbb")))
-    (should (equal '(("7" . "aaa") ("7" . "bbb"))
-                   (gitlab-merge-request--region-rows)))))
+  (let ((commit (gitlab-commit-row-create :key '("7" . "aaa") :id "aaa")))
+    (cl-letf (((symbol-function 'list-mode-region-rows)
+               (lambda ()
+                 (list (gitlab-list-note-row-create
+                        :key '(note . "7") :id "7" :text "note")
+                       commit
+                       (list-row-create :key "8")))))
+      (should (equal (list commit)
+                     (gitlab-merge-request--region-rows))))))
 
-(ert-deftest gitlab-merge-request-region-rows-selection-end ()
-  "The region reader takes the end that the display layer names.
-A linewise visual selection covers whole lines, but the region that a
-remapped evil key hands over stops at the beginning of the last
-selected line.  The display layer reads the end through
-`gitlab--selection-end', so the last row counts too."
-  (with-temp-buffer
-    (gitlab-merge-request-list-mode)
-    (let ((inhibit-read-only t))
-      (insert (propertize "  aaa\n" 'tabulated-list-id (cons "7" "aaa")))
-      (insert (propertize "  bbb\n" 'tabulated-list-id (cons "7" "bbb"))))
-    (set-mark (point-min))
-    (goto-char (point-min))
-    (forward-line 1)
-    (activate-mark)
-    (should (equal '(("7" . "aaa"))
-                   (gitlab-merge-request--region-rows)))
-    (setq-local gitlab--selection-end-function
-                (lambda ()
-                  (save-excursion
-                    (goto-char (region-end))
-                    (line-end-position))))
-    (should (equal '(("7" . "aaa") ("7" . "bbb"))
-                   (gitlab-merge-request--region-rows)))))
+
+
+
+
+
+
 
 (ert-deftest gitlab-merge-request-region-rows-without-region ()
   "The region holds no commit row without an active region."
   (with-temp-buffer
     (gitlab-merge-request-list-mode)
-    (gitlab-merge-request-tests--commit-lines '(("7" . "aaa")))
-    (deactivate-mark)
     (should-not (gitlab-merge-request--region-rows))))
 
 (ert-deftest gitlab-merge-request-region-open ()
-  "The region opens the diff of its selected commits."
-  (with-temp-buffer
-    (gitlab-merge-request-list-mode)
-    (setq-local gitlab-list--rows '(("7" . ((iid . 7)))))
-    (gitlab-merge-request-tests--commit-lines
-     '(("7" . "aaa") ("7" . "bbb")))
-    (let (captured)
-      (cl-letf (((symbol-function 'gitlab-merge-request--checkout-p)
-                 (lambda (_context) t))
-                ((symbol-function 'gitlab-git-show-changes)
-                 (lambda (iid data commits)
-                   (setq captured (list iid data commits)))))
-        (should (gitlab-merge-request--open-region))
-        (should (equal '("7" ((iid . 7)) ("aaa" "bbb")) captured))))))
+  "The region opens the diff of its selected commits.
+The parent row comes from the table that prints it, so the range
+reads the same base that the reader sees."
+  (gitlab-test-with-environment
+   (with-temp-buffer
+     (gitlab-merge-request-list-mode)
+     (let* ((parent (gitlab-merge-request-row-create
+                     :key "7" :id "7" :kind 'merge-request
+                     :expandable t :data '((iid . 7))))
+            (commits (list (gitlab-commit-row-create
+                            :key '("7" . "aaa") :id "aaa")
+                           (gitlab-commit-row-create
+                            :key '("7" . "bbb") :id "bbb"))))
+       (setf (list-row-expanded parent) t)
+       (list-mode-set-rows (list parent))
+       (list-mode-set-children parent commits)
+       (set-mark (point-min))
+       (goto-char (point-max))
+       (activate-mark)
+       (let (captured)
+         (cl-letf (((symbol-function 'gitlab-merge-request--checkout-p)
+                    (lambda (_context) t))
+                   ((symbol-function 'gitlab-git-show-changes)
+                    (lambda (iid data commits)
+                      (setq captured (list iid data commits)))))
+           (should (gitlab-merge-request--open-region))
+           (should (equal '("7" ((iid . 7)) ("aaa" "bbb"))
+                          captured))))))))
+
 
 (ert-deftest gitlab-merge-request-region-open-two-requests ()
   "A region over the commits of two merge requests signals a user error."
-  (with-temp-buffer
-    (gitlab-merge-request-list-mode)
-    (gitlab-merge-request-tests--commit-lines
-     '(("7" . "aaa") ("8" . "bbb")))
-    (should-error (gitlab-merge-request--open-region) :type 'user-error)))
+  (let ((one (gitlab-commit-row-create :key '("7" . "aaa") :id "aaa"))
+        (two (gitlab-commit-row-create :key '("8" . "bbb") :id "bbb")))
+    (cl-letf (((symbol-function 'gitlab-merge-request--region-rows)
+               (lambda () (list one two))))
+      (should-error (gitlab-merge-request--open-region) :type 'user-error))))
+
 
 (ert-deftest gitlab-merge-request-region-open-without-commit ()
   "A region without a commit row leaves the row at point to RET."
-  (with-temp-buffer
-    (gitlab-merge-request-list-mode)
-    (gitlab-merge-request-tests--commit-lines '("7" (note . "7")))
+  (cl-letf (((symbol-function 'gitlab-merge-request--region-rows)
+             (lambda () nil)))
     (should-not (gitlab-merge-request--open-region))))
+
 
 (ert-deftest gitlab-merge-request-list-region-hook ()
   "The merge request list names the region function of the base mode."
@@ -873,15 +871,18 @@ selected line.  The display layer reads the end through
   "The commit cache starts over when it grows past its bound."
   (with-temp-buffer
     (gitlab-merge-request-list-mode)
-    (let ((table (gitlab-merge-request--commit-table)))
+    (let ((table (gitlab-merge-request--commit-table))
+          (row (gitlab-merge-request-row-create
+                :key "7" :id "7" :data '((iid . 7) (sha . "abc")))))
       (dotimes (index 2049)
         (puthash (cons "7" (number-to-string index)) nil table))
       (cl-letf (((symbol-function
                   'gitlab-merge-request--commit-answer-compute)
                  (lambda (_row) (list :kind 'none))))
-        (gitlab-merge-request--commit-answer "7"))
+        (gitlab-merge-request--commit-answer row))
       (should (= 1 (hash-table-count
                     gitlab-merge-request--commits))))))
+
 
 (provide 'gitlab-merge-request-tests)
 

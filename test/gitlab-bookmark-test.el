@@ -156,16 +156,16 @@
            (should (gitlab-test-wait
                     (lambda ()
                       (with-current-buffer buffer
-                        (= 2 (length tabulated-list-entries))))))
+                        (= 2 (length list-mode-rows))))))
            (with-current-buffer buffer
-             (should (gitlab-list--goto-id "1003"))
+             (should (list-mode-goto-key-path '("1003")))
              (let ((record (gitlab-bookmark-tests--record)))
                (should (eq 'pipeline-list (alist-get 'kind (cdr record))))
                (should (equal '("--all")
                               (alist-get 'arguments (cdr record))))
                (should (equal '("Updated" . t)
                               (alist-get 'sort (cdr record))))
-               (should (equal '(row . "1003")
+               (should (equal '(row "1003")
                               (alist-get 'target (cdr record))))
                (should (equal "GitLab Pipelines gitlab-pipeline-list"
                               (car record))))))
@@ -184,20 +184,20 @@
            (should (gitlab-test-wait
                     (lambda ()
                       (with-current-buffer buffer
-                        (= 2 (length tabulated-list-entries))))))
+                        (= 2 (length list-mode-rows))))))
            (with-current-buffer buffer
              (should (eq 'group gitlab--scope))
              (should (equal "my-group" gitlab--context))
              (should (equal "my-group" list-buffers-directory))
-             (should (equal "Project" (car (aref tabulated-list-format 0))))
-             (should (gitlab-list--goto-id
-                      "group/project@gitlab.example!13"))
+             (should (equal "Project" (car (aref list-mode-columns 0))))
+             (should (list-mode-goto-key-path
+                      '("group/project@gitlab.example!13")))
              (let ((record (gitlab-bookmark-tests--record)))
                (should (equal "GitLab Group Merge Requests gitlab-mr-list:my-group"
                               (car record)))
                (should (eq 'group (alist-get 'scope (cdr record))))
                (should (equal "my-group" (alist-get 'repository (cdr record))))
-               (should (equal '(row . "group/project@gitlab.example!13")
+               (should (equal '(row "group/project@gitlab.example!13")
                               (alist-get 'target (cdr record)))))))
        (when (buffer-live-p buffer)
          (kill-buffer buffer))))))
@@ -289,7 +289,7 @@ render that shows the job row arrives."
           (cons "GITLAB_TEST_PIPELINE_JOBS=pipeline-list-jobs.json"
                 process-environment))
          (buffer (generate-new-buffer "*GitLab pipeline list target test*"))
-         (gitlab--pending-target '(job-row "6002" "1003")))
+         (gitlab--pending-target '(row "1003" ("1003" . "6002"))))
      (unwind-protect
          (progn
            (with-current-buffer buffer
@@ -298,12 +298,12 @@ render that shows the job row arrives."
            (should (gitlab-test-wait
                     (lambda ()
                       (with-current-buffer buffer
-                        (equal "6002"
-                               (get-text-property (point)
-                                                  'gitlab-job-id))))))
+                        (when-let* ((row (list-mode-row-at-point)))
+                          (equal "6002" (gitlab-list-row-id row)))))))
            (with-current-buffer buffer
-             (should (equal "6002" (get-text-property (point) 'gitlab-job-id)))
-             (should (gitlab-list--expanded-p "1003"))
+             (should (equal "6002"
+                            (gitlab-list-row-id (list-mode-row-at-point))))
+             (should (list-row-expanded (list-mode-find-row "1003")))
              (should (null gitlab--target))))
        (kill-buffer buffer)))))
 
@@ -322,9 +322,10 @@ render that shows the job row arrives."
            (should (gitlab-test-wait
                     (lambda ()
                       (with-current-buffer buffer
-                        (= 2 (length tabulated-list-entries))))))
+                        (= 2 (length list-mode-rows))))))
            (with-current-buffer buffer
-             (gitlab-list-toggle-expansion "1003"))
+             (list-mode-goto-key-path '("1003"))
+             (list-mode-toggle-row))
            (should (gitlab-test-wait
                     (lambda ()
                       (with-current-buffer buffer
@@ -334,7 +335,7 @@ render that shows the job row arrives."
              (should (gitlab--goto-property 'gitlab-job-id "6001"))
              (let ((record (gitlab-bookmark-tests--record)))
                (should (eq 'pipeline-list (alist-get 'kind (cdr record))))
-               (should (equal '(job-row "6001" "1003")
+               (should (equal '(row "1003" ("1003" . "6001"))
                               (alist-get 'target (cdr record)))))))
        (kill-buffer buffer)))))
 
@@ -378,7 +379,7 @@ render that shows the job row arrives."
       (gitlab-pipeline-list-mode)
       (funcall setup)
       (should (equal '("--all") gitlab-list--arguments))
-      (should (equal '("Status" . nil) tabulated-list-sort-key)))))
+      (should (equal '("Status" . nil) (list-mode-sort-key))))))
 
 (ert-deftest gitlab-bookmark-jump-through-bookmark ()
   "The bookmark system reaches the handler with the whole record."

@@ -31,6 +31,58 @@
 (declare-function gitlab-display-pipeline "gitlab-pipeline"
                   (pipeline-id &optional repository))
 
+;;; Fixture rows
+
+(cl-defstruct (gitlab-mode-test-row (:include gitlab-list-row)
+                                    (:constructor gitlab-mode-test-row-create))
+  "Row of the fixture table of this suite.
+KIDS holds the child rows that the row answers for its expansion,
+and DATA holds an `id' and a `title', which the two columns print."
+  kids)
+
+(cl-defmethod list-row-cells ((row gitlab-mode-test-row) _columns)
+  "Return the ID and the title of the fixture ROW."
+  (let ((data (gitlab-list-row-data row)))
+    (vector (gitlab-data-id-string (gitlab-data-field "id" data))
+            (gitlab-data-field-string "title" data))))
+
+(cl-defmethod list-row-children ((row gitlab-mode-test-row))
+  "Return the child rows of the fixture ROW."
+  (gitlab-mode-test-row-kids row))
+
+(defun gitlab-mode-test-row (id title &optional kids)
+  "Return the fixture row of ID and TITLE with KIDS children."
+  (gitlab-mode-test-row-create
+   :key id
+   :id id
+   :number (string-to-number id)
+   :expandable (and kids t)
+   :kids kids
+   :data (list (cons 'id id) (cons 'title title))))
+
+(defun gitlab-mode-test-rows (specs)
+  "Return the fixture rows of SPECS, a list of ID and title conses."
+  (mapcar (lambda (spec)
+            (gitlab-mode-test-row (car spec) (cdr spec)))
+          specs))
+
+(defun gitlab-mode-test--header-text ()
+  "Return the text of the header line of the current buffer.
+The header holds strings and the `header-line-indent' symbol, so
+keep the strings only."
+  (apply #'concat
+         (delq nil (mapcar (lambda (item) (and (stringp item) item))
+                           (flatten-list header-line-format)))))
+
+(defun gitlab-mode-test--visible-keys ()
+  "Return the keys of the printed rows, in display order."
+  (mapcar (lambda (pair) (list-row-key (car pair)))
+          (list-mode-visible-rows)))
+
+(defun gitlab-mode-test--visible-depths ()
+  "Return the depth of every printed row, in display order."
+  (mapcar #'cdr (list-mode-visible-rows)))
+
 (ert-deftest gitlab-mode-format-value ()
   "Values render as readable text."
   (should (equal "-" (gitlab--format-value nil)))
@@ -507,108 +559,151 @@ section moves the section and not the reader."
      (should-not reverted))))
 
 (ert-deftest gitlab-mode-list-refresh ()
-  "A synchronous list fetch fills `tabulated-list-entries'."
+  "A synchronous list fetch installs the rows of the collection."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t) ("Title" 20 t)])
+     (setq-local list-mode-columns [("ID" 8 t) ("Title" 20 t)])
      (setq-local gitlab-list--fetch-function
                  (lambda (success _error)
                    (funcall success '(((id . 1) (title . "One"))
                                       ((id . 2) (title . "Two"))))))
-     (setq-local gitlab-list--entries-function
-                 (lambda (data)
-                   (mapcar (lambda (row)
-                             (list (gitlab-data-id-string
-                                    (gitlab-data-field "id" row))
-                                   (vector (gitlab-data-id-string
-                                            (gitlab-data-field "id" row))
-                                           (gitlab-data-field "title" row))))
-                           data)))
      (setq-local gitlab-list--rows-function
                  (lambda (data)
                    (mapcar (lambda (row)
-                             (cons (gitlab-data-id-string
-                                    (gitlab-data-field "id" row))
-                                   row))
+                             (let ((id (gitlab-data-id-string
+                                        (gitlab-data-field "id" row))))
+                               (gitlab-mode-test-row
+                                id (gitlab-data-field-string "title" row))))
                            data)))
-     (setq-local gitlab-list--open-function #'ignore)
+     (list-mode-init)
      (gitlab-list--refresh)
-     (should (= 2 (length tabulated-list-entries)))
-     (should (= 2 (length gitlab-list--rows)))
+     (should (= 2 (length list-mode-rows)))
+     (should (equal '("1" "2") (gitlab-mode-test--visible-keys)))
      (should (string-match-p "One" (buffer-string))))))
 
+
 (ert-deftest gitlab-mode-list-header-line ()
-  "A list buffer shows the column names in its header line."
+  "A list buffer shows the column names in its header line.
+The library rebuilds the header line on every print, so the error
+path and its end leave the names in place."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t) ("Title" 12 t)])
-     (setq-local tabulated-list-sort-key '("ID" . t))
-     (setq-local tabulated-list-entries
-                 '(("1" ["one" "alpha"]) ("2" ["two" "beta"])))
-     (gitlab-list--render nil nil)
-     ;; The header line holds strings and the `header-line-indent'
-     ;; symbol, so keep the strings only.
-     (let ((text (apply #'concat
-                        (delq nil (mapcar (lambda (item)
-                                            (and (stringp item) item))
-                                          (flatten-list header-line-format))))))
-       (should (string-match-p "ID" text))
-       (should (string-match-p "Title" text)))
-     (should (equal header-line-format gitlab--header-line-format))
+     (setq-local list-mode-columns [("ID" 8 t) ("Title" 12 t)])
+     (setq-local list-mode-default-sort-key '("ID" . t))
+     (list-mode-init)
+     (list-mode-set-rows (gitlab-mode-test-rows '(("1" . "one"))))
+     (should (string-match-p "ID" (gitlab-mode-test--header-text)))
+     (should (string-match-p "Title" (gitlab-mode-test--header-text)))
      (gitlab--set-error '(gitlab-cli-error "Offline"))
      (should (string-match-p "Offline" (format "%s" mode-line-process)))
      (gitlab--clear-error)
-     (should (equal header-line-format gitlab--header-line-format)))))
+     (should (string-match-p "Title" (gitlab-mode-test--header-text))))))
+
 
 (defvar gitlab-mode-test--header-format
   [("ID" 8 t) ("Title" 12 t)]
-  "Table format of `gitlab-mode-test-list-mode'.")
+  "Columns of `gitlab-mode-test-list-mode'.")
 
 (define-derived-mode gitlab-mode-test-list-mode gitlab-list-mode
   "GitLab Test List"
-  "List mode that declares a table format.
-The test suite runs the mode of an open buffer again through
-`gitlab-list--show', so the mode body sets the format itself."
+  "List mode that declares its columns itself.
+The suite runs the mode body of an open buffer again through
+`gitlab-list--show', so the body declares the columns and installs
+the header line every time."
   :group 'gitlab
-  (setq-local tabulated-list-format gitlab-mode-test--header-format)
-  (setq-local tabulated-list-sort-key '("ID" . t)))
+  (setq-local list-mode-columns gitlab-mode-test--header-format)
+  (setq-local list-mode-default-sort-key '("ID" . t))
+  (list-mode-init))
+
 
 (ert-deftest gitlab-mode-list-second-display-keeps-header ()
   "A second display of an open list buffer keeps its header line.
-`define-derived-mode' runs `kill-all-local-variables', which drops
-`header-line-format' while the rows of the last render stay in the
-buffer."
+`define-derived-mode' runs `kill-all-local-variables', so the mode
+body declares the columns and installs the header again."
   (gitlab-test-with-environment
    (cl-letf (((symbol-function 'pop-to-buffer)
               (lambda (buffer &rest _arguments) (set-buffer buffer)))
              ((symbol-function 'gitlab-list--refresh) #'ignore))
      (gitlab-list--show "*GitLab Test List*" #'gitlab-mode-test-list-mode)
-     (setq tabulated-list-entries '(("1" ["one" "alpha"])))
-     (gitlab-list--render nil nil)
-     (should header-line-format)
+     (should (string-match-p "Title" (gitlab-mode-test--header-text)))
      (gitlab-list--show "*GitLab Test List*" #'gitlab-mode-test-list-mode)
-     (should header-line-format)
-     (should (equal header-line-format gitlab--header-line-format))
-     (let ((text (apply #'concat
-                        (delq nil (mapcar (lambda (item)
-                                            (and (stringp item) item))
-                                          (flatten-list header-line-format))))))
-       (should (string-match-p "Title" text)))
+     (should (string-match-p "Title" (gitlab-mode-test--header-text)))
      (kill-buffer (current-buffer)))))
+
+
+(ert-deftest gitlab-mode-list-reads-nothing-on-a-line-without-a-row ()
+  "A placeholder line and a line behind the table read no data.
+The provider of `thing-at-point' answers nil instead of signalling,
+so no command at point meets a `wrong-type-argument'."
+  (gitlab-test-with-environment
+   (with-temp-buffer
+     (gitlab-list-mode)
+     (setq-local list-mode-columns [("ID" 8 t)])
+     (list-mode-init)
+     (list-mode-set-rows
+      (list (list-row-placeholder-create :key "pending")))
+     (goto-char (point-min))
+     (should-not (gitlab-list--row-at-point))
+     (should-not (gitlab-list--data-at-point))
+     (should-not (gitlab-list--thing-at-point-url))
+     (should-not (thing-at-point 'url))
+     (should-error (gitlab-list-copy-id) :type 'user-error)
+     (should-error (gitlab-list-open-web) :type 'user-error))))
+
+(ert-deftest gitlab-mode-list-keys-keep-the-region ()
+  "RET and o run the commands of this layer, so a region opens as one.
+The rest of the row keys come from `list-mode-map'."
+  (with-temp-buffer
+    (gitlab-list-mode)
+    (should (eq (key-binding (kbd "RET")) #'gitlab-list-open))
+    (should (eq (key-binding (kbd "o")) #'gitlab-open-other-window))
+    (should (eq (key-binding (kbd "TAB")) #'list-mode-toggle-row))
+    (should (eq (key-binding (kbd "S")) #'list-mode-sort))
+    (should (eq (key-binding (kbd "{")) #'list-mode-narrow-column))
+    (should (eq (key-binding (kbd "}")) #'list-mode-widen-column))
+    (should (eq (key-binding (kbd "c")) #'gitlab-list-copy-id))
+    (should (eq (key-binding (kbd "w")) #'gitlab-list-open-web))))
+
+(ert-deftest gitlab-mode-list-visit-unknown-kind ()
+  "A row that names no GitLab object opens nothing."
+  (should-error (gitlab-list--visit-id 'job "1") :type 'user-error))
+
+(ert-deftest gitlab-mode-apply-target-waits-on-the-parent ()
+  "A target whose child row waits for a fetch lands on the parent row.
+The target stays, so the print that shows the child row moves point
+there, and a record of an earlier release that names the ID alone
+still opens its row."
+  (with-temp-buffer
+    (gitlab-list-mode)
+    (setq-local list-mode-columns [("ID" 8 t)])
+    (list-mode-init)
+    (list-mode-set-rows
+     (list (gitlab-mode-test-row "10" "ten")
+           (gitlab-mode-test-row "20" "twenty")))
+    (setq-local gitlab--target '(row "10" "10.1"))
+    (gitlab--apply-target)
+    (should (equal "10" (list-mode-key-at-point)))
+    (should (equal '(row "10" "10.1") gitlab--target))
+    (setq-local gitlab--target '(row . "20"))
+    (gitlab--apply-target)
+    (should (equal "20" (list-mode-key-at-point)))
+    (should-not gitlab--target)))
 
 (ert-deftest gitlab-mode-list-error ()
   "A list error goes to the mode line."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t)])
+     (setq-local list-mode-columns [("ID" 8 t)])
      (setq-local gitlab-list--fetch-function
                  (lambda (_success error)
                    (funcall error '(gitlab-cli-error "Offline"))))
+     (list-mode-init)
      (gitlab-list--refresh)
      (should (string-match-p "Offline" (format "%s" mode-line-process))))))
+
 
 (ert-deftest gitlab-mode-navigation-property ()
   "RET opens the object that the text property names."
@@ -636,35 +731,34 @@ the renderer names none of them."
 
 (ert-deftest gitlab-mode-list-open-region-hook ()
   "An active region opens through the region function of the list.
-The row at point answers only when that function declines, and a
-click on a row never reads the region."
+The row at point answers only when that function declines."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (let ((inhibit-read-only t))
-       (insert (propertize "7  title\n" 'tabulated-list-id "7")))
+     (setq-local list-mode-columns [("ID" 8 t) ("Title" 12 t)])
+     (list-mode-init)
+     (list-mode-set-rows (gitlab-mode-test-rows '(("7" . "title"))))
      (goto-char (point-min))
-     (let ((opened nil))
-       (setq-local gitlab-list--open-function
-                   (lambda (id) (setq opened (cons 'row id))))
-       (setq-local gitlab-list--region-open-function
-                   (lambda () (setq opened 'region) t))
-       (set-mark (point-min))
-       (goto-char (point-max))
-       (activate-mark)
-       (gitlab-list-open)
-       (should (eq 'region opened))
-       (deactivate-mark)
-       (goto-char (point-min))
-       (setq opened nil)
-       (gitlab-list--open-at-point)
-       (should (equal '(row . "7") opened))
-       (setq opened nil)
-       (setq-local gitlab-list--region-open-function (lambda () nil))
-       (set-mark (point-max))
-       (activate-mark)
-       (gitlab-list-open)
-       (should (equal '(row . "7") opened))))))
+     (let ((opened nil)
+           (transient-mark-mode t))
+       (cl-letf (((symbol-function 'list-mode-visit-row)
+                  (lambda () (setq opened 'row))))
+         (setq-local gitlab-list--region-open-function
+                     (lambda () (setq opened 'region) t))
+         (push-mark (point) t t)
+         (goto-char (point-max))
+         (activate-mark)
+         (gitlab-list-open)
+         (should (eq 'region opened))
+         (deactivate-mark)
+         (setq opened nil)
+         (setq-local gitlab-list--region-open-function (lambda () nil))
+         (push-mark (point) t t)
+         (goto-char (point-max))
+         (activate-mark)
+         (gitlab-list-open)
+         (should (eq 'row opened)))))))
+
 
 (ert-deftest gitlab-mode-button-push-opens-object ()
   "`push-button' runs the action of a GitLab object button."
@@ -925,18 +1019,18 @@ the vanished one, and to the root section when nothing is left."
    (with-temp-buffer
      (let ((calls 0))
        (gitlab-list-mode)
-       (setq-local tabulated-list-format [("ID" 8 t)])
+       (setq-local list-mode-columns [("ID" 8 t)])
        (setq-local gitlab-list--fetch-function
                    (lambda (success _error)
                      (setq calls (1+ calls))
                      (funcall success nil)))
-       (setq-local gitlab-list--entries-function #'ignore)
        (setq-local gitlab-list--rows-function #'ignore)
-       (setq-local gitlab-list--open-function #'ignore)
+       (list-mode-init)
        (gitlab-list--refresh)
        (should (= 1 calls))
        (revert-buffer nil t)
        (should (= 2 calls))))))
+
 
 (ert-deftest gitlab-mode-detail-directory ()
   "A detail buffer keeps the project root for glab."
@@ -976,127 +1070,74 @@ the vanished one, and to the root section when nothing is left."
                                 gitlab-cli-directory)))
              (kill-buffer buffer))))))))
 
-(defun gitlab-mode-test--column-widths ()
-  "Return the width of every column of the current list buffer."
-  (mapcar (lambda (column) (nth 1 column))
-          (append tabulated-list-format nil)))
 
-(ert-deftest gitlab-mode-list-fit-columns ()
-  "A list render sizes every column to its content."
+
+
+(ert-deftest gitlab-mode-list-columns ()
+  "Each list mode declares its columns and its default sort column.
+The library owns the fit, so the mode hands over the declaration
+and the header line follows it."
   (gitlab-test-with-environment
    (with-temp-buffer
-     (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 7 t) ("Title" 42 t)])
-     (setq-local tabulated-list-sort-key nil)
-     (setq-local tabulated-list-entries
-                 '(("1" ["!1" "short"])
-                   ("2" ["!22" "a much longer title"])))
-     (cl-letf (((symbol-function 'gitlab-list--available-width)
-                (lambda (&optional _window) 200)))
-       (gitlab-list--render nil nil))
-     (should (equal '(3 19) (gitlab-mode-test--column-widths)))
-     (should (equal "ID" (car (aref tabulated-list-format 0))))
-     (should (equal 't (nth 2 (aref tabulated-list-format 0)))))))
-
-(ert-deftest gitlab-mode-list-fit-columns-clip ()
-  "Fitted columns shrink together and keep their header width."
-  (gitlab-test-with-environment
+     (gitlab-merge-request-list-mode)
+     (should (eq list-mode-columns gitlab-merge-request-list-format))
+     (should (equal '("Updated" . t) (list-mode-sort-key))))
    (with-temp-buffer
-     (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 7 t) ("Title" 42 t)])
-     (setq-local tabulated-list-sort-key '("ID" . t))
-     (setq-local tabulated-list-entries
-                 '(("1" ["!1" "a much longer title"])))
-     (cl-letf (((symbol-function 'gitlab-list--available-width)
-                (lambda (&optional _window) 12)))
-       (gitlab-list--render nil nil))
-     ;; The ID header takes "ID", one pad and the sort indicator, so
-     ;; it keeps five columns and the title takes the rest.
-     (should (equal '(5 7) (gitlab-mode-test--column-widths)))
-     (should (= 12 (apply #'+ (gitlab-mode-test--column-widths)))))))
-
-(ert-deftest gitlab-mode-list-fit-columns-off ()
-  "A nil `gitlab-list-fit-columns' keeps the widths of the format."
-  (gitlab-test-with-environment
-   (let ((gitlab-list-fit-columns nil))
-     (with-temp-buffer
-       (gitlab-list-mode)
-       (setq-local tabulated-list-format [("ID" 7 t) ("Title" 42 t)])
-       (setq-local tabulated-list-sort-key nil)
-       (setq-local tabulated-list-entries '(("1" ["!1" "short"])))
-       (gitlab-list--render nil nil)
-       (should (equal '(7 42) (gitlab-mode-test--column-widths)))))))
-
-(ert-deftest gitlab-mode-list-fit-keeps-column-properties ()
-  "A fitted column keeps its own properties.
-The fitting replaces the width alone, so a right-aligned numeric
-column stays right-aligned."
-  (gitlab-test-with-environment
+     (gitlab-pipeline-list-mode)
+     (should (eq list-mode-columns gitlab-pipeline-list-format))
+     (should (equal '("Updated" . t) (list-mode-sort-key))))
    (with-temp-buffer
-     (gitlab-list-mode)
-     (setq-local tabulated-list-format
-                 [("ID" 7 t :right-align t) ("Title" 42 t)])
-     (setq-local tabulated-list-sort-key nil)
-     (setq-local tabulated-list-entries '(("1" ["!1" "short"])))
-     (cl-letf (((symbol-function 'gitlab-list--available-width)
-                (lambda (&optional _window) 200)))
-       (gitlab-list--render nil nil))
-     (should (eq t (plist-get (nthcdr 3 (aref tabulated-list-format 0))
-                              :right-align)))
-     (should (equal '(3 6) (gitlab-mode-test--column-widths))))))
+     (gitlab-work-item-list-mode)
+     (should (eq list-mode-columns gitlab-work-item-list-format))
+     (should (equal '("Updated" . t) (list-mode-sort-key))))))
 
-(ert-deftest gitlab-mode-list-refit-resize ()
-  "A narrower window refits the columns and keeps the rows."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 7 t) ("Title" 42 t)])
-     (setq-local tabulated-list-sort-key nil)
-     (setq-local tabulated-list-entries
-                 '(("1" ["!1" "a much longer title"])))
-     (cl-letf (((symbol-function 'gitlab-list--available-width)
-                (lambda (&optional _window) 200)))
-       (gitlab-list--render nil nil))
-     (should (equal '(3 19) (gitlab-mode-test--column-widths)))
-     (cl-letf (((symbol-function 'gitlab-list--available-width)
-                (lambda (&optional _window) 12)))
-       (gitlab-list--schedule-refit)
-       (gitlab-list--run-refits))
-     (should (equal '(3 9) (gitlab-mode-test--column-widths)))
-     (should (string-match-p "a much" (buffer-string))))))
+
+
+
+
+
+
+
+
+
+
+
+
 
 (ert-deftest gitlab-mode-list-number-sort ()
-  "A numeric column sorts entries and ignores the IID sigil."
+  "The ID column sorts by the number of the row and ignores the sigil."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format
+     (setq-local list-mode-columns
                  [("IID" 7 gitlab-list--number-sort)
                   ("Title" 20 t)])
-     (setq-local tabulated-list-entries
-                 '(("13" ["!13" "b"])
-                   ("12" ["!12" "a"])))
-     (setq-local tabulated-list-sort-key '("IID" . nil))
-     (tabulated-list-print t)
-     (should (equal '("12" "13")
-                    (mapcar #'car tabulated-list-entries))))))
+     (list-mode-init)
+     (list-mode-set-rows (gitlab-mode-test-rows '(("13" . "b")
+                                                  ("2" . "a"))))
+     (list-mode-set-sort "IID" nil)
+     (should (equal '("2" "13") (gitlab-mode-test--visible-keys)))
+     (list-mode-set-sort "IID" t)
+     (should (equal '("13" "2") (gitlab-mode-test--visible-keys))))))
+
 
 (ert-deftest gitlab-mode-list-change-hook-kind ()
   "A list refresh passes its collection kind to the change hook."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t)])
+     (setq-local list-mode-columns [("ID" 8 t)])
      (setq-local gitlab-list--kind 'merge-request)
      (setq-local gitlab-list--fetch-function
                  (lambda (success _error) (funcall success nil)))
-     (setq-local gitlab-list--entries-function #'ignore)
      (setq-local gitlab-list--rows-function #'ignore)
+     (list-mode-init)
      (let* (seen
             (gitlab-change-functions
              (list (lambda (kind id _data) (setq seen (list kind id))))))
        (gitlab-list--refresh)
        (should (equal '(merge-request nil) seen))))))
+
 
 (ert-deftest gitlab-mode-list-buffers-directory ()
   "A list buffer names its project in `list-buffers-directory'."
@@ -1174,12 +1215,11 @@ no siblings at all."
              (setq-local gitlab--identity
                          (list #'gitlab-merge-request-list-mode nil
                                "my-group"))
-             (setq-local tabulated-list-format [("IID" 12 t)])
-             (setq-local tabulated-list-sort-key nil)
-             (setq-local tabulated-list-entries
-                         '(("group/one!12" ["!12"])
-                           ("group/two!13" ["!13"])))
-             (tabulated-list-print t))
+             (setq-local list-mode-columns [("IID" 12 t)])
+             (list-mode-init)
+             (list-mode-set-rows
+              (mapcar (lambda (id) (gitlab-mode-test-row id id))
+                      '("group/one!12" "group/two!13"))))
            (with-current-buffer detail
              (gitlab-merge-request-mode)
              (setq-local gitlab--id "13"
@@ -1213,11 +1253,11 @@ be taken for this object."
                          gitlab--identity
                          (list #'gitlab-merge-request-list-mode nil
                                "group/one")
-                         tabulated-list-format [("IID" 12 t)]
-                         tabulated-list-sort-key nil
-                         tabulated-list-entries
-                         '(("12" ["!12"]) ("13" ["!13"])))
-             (tabulated-list-print t))
+                         list-mode-columns [("IID" 12 t)])
+             (list-mode-init)
+             (list-mode-set-rows
+              (mapcar (lambda (id) (gitlab-mode-test-row id id))
+                      '("12" "13"))))
            (with-current-buffer detail
              (gitlab-merge-request-mode)
              (setq-local gitlab--id "12"
@@ -1248,17 +1288,25 @@ be taken for this object."
                      ("group/two!12" . nil))))))))
 
 (ert-deftest gitlab-mode-list-children ()
-  "The children of a list buffer are its rows in display order.
-The fake header line and the empty rows contribute nothing."
+  "The children of a list buffer are the top-level rows in display order.
+A child row of an expanded row stays out, because it belongs to the
+parent row and not to the collection."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t)])
-     (setq-local tabulated-list-entries
-                 '(("1" ["one"]) ("2" ["two"]) ("3" ["three"])))
-     (tabulated-list-print t)
-     (should (equal '(("1" . nil) ("2" . nil) ("3" . nil))
-                    (gitlab--children))))))
+     (setq-local list-mode-columns [("ID" 8 t)])
+     (list-mode-init)
+     (let ((row (gitlab-mode-test-row
+                 "10" "ten" (list (gitlab-mode-test-row "10.1" "child")))))
+       (list-mode-set-rows (list row (gitlab-mode-test-row "2" "two")))
+       (should (equal '(("10" . nil) ("2" . nil)) (gitlab--children)))
+       (list-mode-goto-key-path '("10"))
+       (list-mode-toggle-row)
+       (should (equal '("10" "10.1" "2")
+                      (gitlab-mode-test--visible-keys)))
+       (should (equal '(("10" . nil) ("2" . nil))
+                      (gitlab--children)))))))
+
 
 (ert-deftest gitlab-mode-children-by-function ()
   "A parent buffer with a children function answers with it."
@@ -1270,9 +1318,10 @@ The fake header line and the empty rows contribute nothing."
                    (gitlab--children)))))
 
 (ert-deftest gitlab-mode-open-other-window-dispatch ()
-  "`gitlab-open-other-window' runs the RET command of the buffer.
-A list buffer runs `gitlab-list-open' and every other buffer runs
-`gitlab-open-at-point', and both run under one display action."
+  "`gitlab-open-other-window' runs the RET path of the buffer.
+A list buffer visits through the library, which binds the display
+action itself, and a detail buffer binds that action around
+`gitlab-open-at-point'."
   (with-temp-buffer
     (gitlab-list-mode)
     (let ((opened nil)
@@ -1289,11 +1338,19 @@ A list buffer runs `gitlab-list-open' and every other buffer runs
                      action))))
   (with-temp-buffer
     (gitlab-detail-mode)
-    (let ((opened nil))
+    (let ((opened nil)
+          (action nil))
       (cl-letf (((symbol-function 'gitlab-open-at-point)
-                 (lambda () (setq opened 'detail))))
+                 (lambda ()
+                   (setq opened 'detail
+                         action display-buffer-overriding-action))))
         (gitlab-open-other-window))
-      (should (eq 'detail opened)))))
+      (should (eq 'detail opened))
+      (should (equal '((display-buffer-reuse-window
+                        display-buffer-pop-up-window)
+                       (inhibit-same-window . t))
+                     action)))))
+
 
 (ert-deftest gitlab-mode-open-other-window-selects-other-window ()
   "The command selects a window other than the caller window."
@@ -1334,8 +1391,6 @@ A list buffer runs `gitlab-list-open' and every other buffer runs
   (should (equal '(gitlab-list-mode) (command-modes #'gitlab-list-open)))
   (should-not (command-modes #'gitlab-open-other-window))
   (should (equal '(gitlab-list-mode)
-                 (command-modes #'gitlab-list-mouse-open)))
-  (should (equal '(gitlab-list-mode)
                  (command-modes #'gitlab-list-copy-id)))
   (should (equal '(gitlab-list-mode)
                  (command-modes #'gitlab-list-open-web))))
@@ -1371,90 +1426,81 @@ symbol, so the export layer loads on the first key that reaches it."
                   (lookup-key map (vector 'remap mode)))))))
 
 (ert-deftest gitlab-mode-list-expands-a-row ()
-  "A rendered list shows the child row of an expanded row.
-The child row answers its parent as the identity of its line, so a
-render that replaces it keeps the place through the parent."
+  "A list shows the child rows of an expanded row below their parent.
+The key path of the printed line names the child row, so a refresh
+keeps point on that child."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 12 t) ("Title" 20 t)])
-     (setq-local tabulated-list-sort-key '("ID" . nil))
-     (setq-local gitlab--last-data '((id . 1)))
-     (setq-local gitlab-list--entries-function
-                 (lambda (_data)
-                   (list (list "10" (vector "10" "ten"))
-                         (list "20" (vector "20" "twenty")))))
-     (setq-local gitlab-list--child-function
-                 (lambda (id)
-                   (list (cons (concat id ".child")
-                               (vector "   child" id)))))
-     (should (eq t (gitlab-list--set-expanded "10" t)))
-     (gitlab-list--render nil nil)
-     (should (equal '("10" "10.child" "20")
-                    (mapcar #'car tabulated-list-entries)))
-     (should (string-match-p "child" (buffer-string)))
-     (should (gitlab--goto-property 'tabulated-list-id "10.child"))
-     (should (equal "10" (gitlab-list--parent-id-at-point)))
-     (should (equal '(row . "10") (gitlab--line-identity)))
-     (should (equal '("10" "20")
-                    (mapcar #'car (gitlab-list--children))))
-     ;; TAB on the child row leaves the row of the parent expanded.
-     (gitlab-list-toggle-expansion)
-     (should (equal '("10" "10.child" "20")
-                    (mapcar #'car tabulated-list-entries)))
-     (should (gitlab--goto-property 'tabulated-list-id "10"))
-     ;; TAB on the row of the parent collapses it again.
-     (gitlab-list-toggle-expansion)
-     (should (equal '("10" "20")
-                    (mapcar #'car tabulated-list-entries))))))
+     (setq-local list-mode-columns [("ID" 12 t) ("Title" 20 t)])
+     (list-mode-init)
+     (let ((row (gitlab-mode-test-row
+                 "10" "ten"
+                 (list (gitlab-mode-test-row "10.1" "child")))))
+       (list-mode-set-rows
+        (list row (gitlab-mode-test-row "20" "twenty")))
+       (should (equal '("10" "20") (gitlab-mode-test--visible-keys)))
+       (list-mode-goto-key-path '("10"))
+       (list-mode-toggle-row)
+       (should (equal '("10" "10.1" "20")
+                      (gitlab-mode-test--visible-keys)))
+       (should (equal '(0 1 0) (gitlab-mode-test--visible-depths)))
+       (should (string-match-p "child" (buffer-string)))
+       (goto-char (point-min))
+       (forward-line 1)
+       (should (equal '("10" "10.1") (list-mode-key-path-at-point)))
+       (should (equal '(row "10" "10.1") (gitlab--line-identity)))
+       ;; TAB on a leaf row signals, because it holds no child rows.
+       (should-error (list-mode-toggle-row) :type 'user-error)
+       (should (list-row-expanded row))))))
+
 
 (ert-deftest gitlab-mode-list-order-keeps-children ()
-  "The sort keeps a child row behind its parent in both directions.
-`tabulated-list-print' reverses the sort of a descending key by
-swapping the arguments, and that swap would turn a child in front
-of its parent.  The list layer therefore sorts the parent rows
-alone and adds the child rows after the sort."
+  "The sort keeps the child rows of an expanded row behind their parent.
+The library sorts each sibling list on its own, so a descending
+order swaps the parents and never a child with its parent."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t)])
-     (setq-local gitlab-list--child-function
-                 (lambda (id)
-                   (list (cons (concat id ".child")
-                               (vector "  child")))))
-     (gitlab-list--set-expanded "10" t)
-     (gitlab-list--set-expanded "20" t)
-     (let ((entries '(("20" ["20"]) ("10" ["10"]))))
-       (setq tabulated-list-sort-key '("ID" . nil))
-       (should (equal '("10" "10.child" "20" "20.child")
-                      (mapcar #'car
-                              (gitlab-list--ordered-entries entries))))
-       (setq tabulated-list-sort-key '("ID" . t))
-       (should (equal '("20" "20.child" "10" "10.child")
-                      (mapcar #'car
-                              (gitlab-list--ordered-entries entries))))))))
+     (setq-local list-mode-columns [("ID" 8 t)])
+     (list-mode-init)
+     (let ((ten (gitlab-mode-test-row
+                 "10" "ten"
+                 (list (gitlab-mode-test-row "10.1" "child"))))
+           (twenty (gitlab-mode-test-row
+                    "20" "twenty"
+                    (list (gitlab-mode-test-row "20.1" "child")))))
+       (setf (list-row-expanded ten) t)
+       (setf (list-row-expanded twenty) t)
+       (list-mode-set-rows (list twenty ten))
+       (list-mode-set-sort "ID" nil)
+       (should (equal '("10" "10.1" "20" "20.1")
+                      (gitlab-mode-test--visible-keys)))
+       (list-mode-set-sort "ID" t)
+       (should (equal '("20" "20.1" "10" "10.1")
+                      (gitlab-mode-test--visible-keys)))))))
+
 
 (ert-deftest gitlab-mode-list-sort-command ()
-  "`gitlab-list-sort' sets the key, flips it and returns the order."
+  "S sets the sort key, flips it and restores the collection order."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 8 t) ("Title" 20 t)])
-     (setq-local tabulated-list-sort-key nil)
-     (setq-local gitlab--last-data '((id . 1)))
-     (setq-local gitlab-list--entries-function
-                 (lambda (_data)
-                   (list (list "2" (vector "2" "two"))
-                         (list "1" (vector "1" "one")))))
-     (gitlab-list-sort 0)
-     (should (equal '("ID" . nil) tabulated-list-sort-key))
-     (should (equal '("1" "2") (mapcar #'car tabulated-list-entries)))
-     (gitlab-list-sort 0)
-     (should (equal '("ID" . t) tabulated-list-sort-key))
-     (should (equal '("2" "1") (mapcar #'car tabulated-list-entries)))
-     (gitlab-list-sort -1)
-     (should-not tabulated-list-sort-key)
-     (should (equal '("2" "1") (mapcar #'car tabulated-list-entries))))))
+     (setq-local list-mode-columns [("ID" 8 t) ("Title" 20 t)])
+     (list-mode-init)
+     (list-mode-set-rows (gitlab-mode-test-rows '(("2" . "two")
+                                                  ("1" . "one"))))
+     (goto-char (point-min))
+     (list-mode-sort 0)
+     (should (equal '("ID" . nil) (list-mode-sort-key)))
+     (should (equal '("1" "2") (gitlab-mode-test--visible-keys)))
+     (list-mode-sort 0)
+     (should (equal '("ID" . t) (list-mode-sort-key)))
+     (should (equal '("2" "1") (gitlab-mode-test--visible-keys)))
+     (list-mode-sort -1)
+     (should-not (list-mode-sort-key))
+     (should (equal '("2" "1") (gitlab-mode-test--visible-keys))))))
+
 
 (ert-deftest gitlab-mode-browse-url ()
   "A GitLab web URL opens the object of its own project."

@@ -46,15 +46,21 @@
 ;; evil command, for example [remap evil-ret].  A remap follows the
 ;; command and not the key, so a user who moves evil-ret to another
 ;; key keeps the GitLab behaviour on the new key.  A key with no evil
-;; command, such as gr, stays a plain key binding.
+;; command, such as gr, stays a plain key binding.  A list buffer
+;; binds RET and o itself, so the list layer names those two as plain
+;; keys: a remap of `evil-ret' never reaches a command that another
+;; map already answers.
 ;;
 ;; Evil expands a linewise selection to its whole lines before a
 ;; command runs, but it leaves out the expansion for a command that
 ;; keeps the visual state, and a remapped key reaches the GitLab
 ;; command under the name of the evil command.  The region of such a
-;; command stops at the beginning of the last selected line, so the
-;; display layer reads the selection end through
+;; command stops at the beginning of the last selected line, so a
+;; detail buffer and a job log read the selection end through
 ;; `gitlab-evil--selection-end', which reaches the end of that line.
+;; A list buffer needs no such function: it reads its rows through
+;; `list-mode-region-rows', which takes the far end of the region into
+;; account on its own.
 ;;
 ;; Detail buffers: RET opens the pipeline, merge request, work item,
 ;; web page or commit at point; o opens it in another window; TAB
@@ -68,7 +74,8 @@
 ;; its web page; S sorts the current column.  A visual line selection
 ;; followed by y copies every selected row ID, one per line, and the
 ;; same selection followed by RET or o shows the diff of that commit
-;; range.
+;; range.  RET and o are plain keys here, because the major mode binds
+;; both and a remap of the evil command would never reach them.
 ;;
 ;; Job log buffers: q quits; gr, r and R restart the trace; ~ toggles the
 ;; timestamps; C-x C-j opens the pipeline; c copies the job ID; G and
@@ -86,6 +93,7 @@
 
 ;;; Code:
 
+(require 'seq)
 (require 'gitlab-mode)
 (require 'gitlab-merge-request)
 (require 'gitlab-work-item)
@@ -146,27 +154,30 @@ A key is a key string, or a `[remap COMMAND]' vector for a command
 that evil already binds.")
 
 (defvar gitlab-evil-list-keys
-  '(([remap evil-ret] . gitlab-list-open)
-    ([remap evil-open-below] . gitlab-open-other-window)
-    ("<mouse-2>" . gitlab-list-mouse-open)
-    ("TAB" . gitlab-list-toggle-expansion)
+  '(("RET" . gitlab-list-open)
+    ("o" . gitlab-open-other-window)
+    ("<mouse-2>" . list-mode-mouse-visit)
+    ("TAB" . list-mode-toggle-row)
     ([remap evil-record-macro] . quit-window)
     ("gr" . revert-buffer)
     ([remap evil-replace] . revert-buffer-quick)
     ([remap evil-enter-replace-state] . revert-buffer-quick)
-    ([remap evil-change-whole-line] . gitlab-list-sort)
+    ([remap evil-change-whole-line] . list-mode-sort)
     ([remap evil-change] . gitlab-list-copy-id)
     ([remap evil-yank-line] . gitlab-list-copy-id)
     ([remap evil-yank] . gitlab-export-json)
     ([remap evil-forward-word-begin] . gitlab-list-open-web))
   "Keys that `gitlab-evil-mode' binds in list buffers.
 A key is a key string, or a `[remap COMMAND]' vector for a command
-that evil already binds.  Evil leaves `TAB' unbound in its normal
-state, so a plain key reaches the expansion of a row.")
+that evil already binds.  `RET' and `o' are plain keys, because the
+major mode binds both and a remap of the evil command would never
+reach them; the two keys serve the region of a commit range, so they
+run the commands of this layer.  Evil leaves `TAB' unbound in its
+normal state, so a plain key reaches the expansion of a row.")
 
 (defvar gitlab-evil-list-visual-keys
   '(([remap evil-yank] . gitlab-evil-list-copy-ids)
-    ([remap evil-ret] . gitlab-list-open)
+    ("RET" . gitlab-list-open)
     ;; Evil binds `o' to `exchange-point-and-mark' in visual state.
     ;; A plain key keeps `C-x C-x' on its own command, because a remap
     ;; of the mark exchange would follow that key too.
@@ -174,8 +185,9 @@ state, so a plain key reaches the expansion of a row.")
   "Keys that `gitlab-evil-mode' binds in visual state of list buffers.
 A key is a key string, or a `[remap COMMAND]' vector for a command
 that evil already binds.  The two open keys serve a region of
-expanded commit rows, because `gitlab-list-open' reads the active
-region before the row at point.")
+expanded commit rows, because `gitlab-list-open' and
+`gitlab-open-other-window' read the active region before the row at
+point.")
 
 (defvar gitlab-evil-job-log-keys
   '(([remap evil-record-macro] . quit-window)
@@ -213,12 +225,13 @@ other selection answers `region-end'."
 
 (defun gitlab-evil--install-selection-end ()
   "Make the display layer read the selection end of the current buffer.
-A GitLab display buffer reads the selection through
-`gitlab-evil--selection-end', so a linewise visual selection covers
-its last line.  Every other buffer keeps the plain region."
+A detail buffer and a job log read the selected lines through
+`gitlab--selection-end', so a linewise visual selection covers its
+last line.  A list buffer needs no such function: it reads its rows
+through `list-mode-region-rows', which takes the far end of the
+region into account on its own."
   (setq-local gitlab--selection-end-function
-              (when (derived-mode-p 'gitlab-list-mode
-                                    'gitlab-detail-mode
+              (when (derived-mode-p 'gitlab-detail-mode
                                     'gitlab-job-log-mode)
                 #'gitlab-evil--selection-end)))
 
@@ -284,26 +297,17 @@ passes through unchanged."
 
 ;;; Selection
 
-(defun gitlab-evil--ids-between (start end)
-  "Return the row IDs of the GitLab list rows between START and END.
-A child row names a cons, so the row ID goes through the plain-ID
-function of the list buffer."
-  (let ((ids nil))
-    (save-excursion
-      (goto-char start)
-      (while (< (point) end)
-        (when-let* ((id (tabulated-list-get-id)))
-          (push (gitlab-list--row-id-string id) ids))
-        (forward-line 1)))
-    (nreverse ids)))
-
 (defun gitlab-evil-list-copy-ids ()
   "Copy the IDs of the selected list rows.
 A linewise visual selection copies every row that it covers, the last
-one included."
+one included, and a row that a table prints on one line joins once.
+The placeholder line of a running fetch names no object, so it
+contributes nothing."
   (interactive nil gitlab-list-mode)
-  (let ((ids (gitlab-evil--ids-between (region-beginning)
-                                       (gitlab-evil--selection-end))))
+  (let ((ids (seq-keep (lambda (row)
+                         (when (gitlab-list-row-p row)
+                           (gitlab-list--row-id row)))
+                       (list-mode-region-rows))))
     (if ids
         (progn
           (kill-new (mapconcat #'identity ids "\n"))

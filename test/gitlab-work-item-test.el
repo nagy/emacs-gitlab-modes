@@ -49,7 +49,7 @@
      (should (equal 21 (gitlab-data-field "iid" item)))
      (should (equal "issue" (gitlab-data-field "issue_type" item))))))
 
-(ert-deftest gitlab-work-item-list-entries ()
+(ert-deftest gitlab-work-item-list-rows ()
   "The list renders every work item."
   (gitlab-test-with-environment
    (let ((buffer (generate-new-buffer "*GitLab work item list test*")))
@@ -58,8 +58,8 @@
            (gitlab-work-item-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
-           (should (= 2 (length gitlab-list--rows)))
+                    (lambda () (= 2 (length list-mode-rows)))))
+           (should (= 2 (length list-mode-rows)))
            (should (string-match-p "%21" (buffer-string)))
            (should (string-match-p "Add the setup guide" (buffer-string)))
            (should (string-match-p "incident" (buffer-string)))
@@ -85,7 +85,7 @@
            (gitlab-work-item-list-mode)
            (gitlab-list--refresh)
            (should (gitlab-test-wait
-                    (lambda () (= 2 (length tabulated-list-entries)))))
+                    (lambda () (= 2 (length list-mode-rows)))))
            (goto-char (point-min))
            (while (and (not (string-match-p "Add the setup guide"
                                             (thing-at-point 'line)))
@@ -97,7 +97,7 @@
          (set-buffer-modified-p nil))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-work-item-group-entries ()
+(ert-deftest gitlab-work-item-group-rows ()
   "A group row keeps its project in the row ID and the leftmost cell."
   (with-temp-buffer
     (setq-local gitlab--scope 'group)
@@ -111,8 +111,8 @@
                    (labels . ("docs"))
                    (updated_at . "2026-11-01T09:30:00.000Z")
                    (web_url . "https://gitlab.example.com/group/project/-/work_items/12")))
-           (entries (gitlab-work-item--entries (list item)))
-           (cells (cadr (car entries))))
+           (row (car (gitlab-work-item--rows (list item))))
+           (cells (list-row-cells row gitlab-work-item-group-list-format)))
       (should (equal '("group/project@gitlab.example.com%12"
                        "group/project@gitlab.example.com"
                        "%12"
@@ -122,7 +122,7 @@
                        "Alice (@alice)"
                        "docs"
                        "2026-11-01 09:30:00")
-                     (cons (car (car entries)) (append cells nil))))
+                     (cons (gitlab-list-row-id row) (append cells nil))))
       (should (equal "group/project@gitlab.example.com%12"
                      (get-text-property 0 'gitlab-work-item-iid
                                         (aref cells 1))))

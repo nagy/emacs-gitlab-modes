@@ -46,13 +46,20 @@
 ;; The child rows use the five columns of the table: the job ID, the
 ;; status, the name, the stage and the finish time, or the running
 ;; time of a job that still runs.  A fetch of the jobs runs on the
-;; first expansion and its answer stays in the buffer, because an
-;; automatic refresh must never collapse a row under the reader.  A
-;; pipeline whose status still runs takes one answer per collection
-;; refresh, and a final pipeline keeps its answer.  The job row of the
-;; list carries `gitlab-job-id', so RET opens the job log with the
-;; pipeline of the row and a bookmark reopens the list with the row
-;; expanded.
+;; first expansion, prints the placeholder line of `list-mode' while
+;; it runs, and lands through `list-mode-set-children'.  The answer
+;; stays in the buffer, because an automatic refresh must never
+;; collapse a row under the reader.  A pipeline whose status still
+;; runs takes one answer per collection refresh, and a final pipeline
+;; keeps its answer.  A failed fetch answers one row that names the
+;; condition and waits for a collection answer that changes the
+;; pipeline, so a failing endpoint never repeats in a loop.
+;;
+;; The child rows sort by the column of the table like their parents,
+;; so the default Updated column puts the newest job first.  The job
+;; row of the list carries `gitlab-job-id', so RET opens the job log
+;; with the pipeline of the row and a bookmark reopens the list with
+;; the row expanded.
 ;;
 ;; The job log streams `glab ci trace JOB-ID' into a read-only buffer.
 ;; ANSI colors become faces.  Killing the buffer deletes the process.
@@ -134,19 +141,20 @@
 ;; out a hidden timestamp prefix, a section header and an end marker,
 ;; and keeps the message after a section start marker.
 ;;
-;; TAB, a double click or `gitlab-list-toggle-expansion' expands a
-;; pipeline row, and M-x `gitlab-list-expand-all' and
-;; `gitlab-list-collapse-all' serve the whole table.  A job row opens its log with RET, copies its ID with
-;; c and opens its web page with w.  A bookmark stores the job and
-;; reopens the list with the pipeline expanded.  A sibling walk reads
-;; the pipeline rows alone.  One left click selects a pipeline row
-;; without following the link of its ID cell, so a double click can
-;; toggle it.
+;; TAB, a double click or the expansion commands of `list-mode'
+;; expand a pipeline row, and the next expansion retries a failed jobs
+;; answer.  A job row opens its log with RET, copies its ID with c and
+;; opens its web page with w.  A bookmark stores the key path of the
+;; row and reopens the list with the pipeline expanded.  A sibling
+;; walk reads the pipeline rows alone.  One left click selects a
+;; pipeline row without following the link of its ID cell, so a
+;; double click toggles it.
 ;;
 ;; The jobs request asks for one page of 100 items, so a pipeline with
 ;; more jobs shows the first page only.  The rows of the old answer
-;; stay on screen while a new one loads; a row that still waits reads
-;; "Loading jobs...", and a failed fetch names the condition.
+;; stay on screen while a new one loads; a row that still waits prints
+;; the placeholder line of `list-mode', and a failed fetch names the
+;; condition.
 
 ;;; Code:
 
@@ -205,15 +213,15 @@ compares two durations by their last digit.")
 ;;; Pipeline list
 
 (defvar gitlab-pipeline-list-format
-  [("ID" 14 gitlab-list--number-sort :right-align t)
+  [("ID" 14 gitlab-list--number-sort :right-align t :min-width 8)
    ("Status" 12 t)
    ("Ref" 34 t)
    ("Source" 20 t)
    ("Updated" 20 t)]
-  "Table format of the pipeline list.
-A list buffer fits every width to its rows, so these numbers apply
-only with `gitlab-list-fit-columns' nil.  A numeric column aligns
-its cells to the right, as a printed table does.")
+  "Columns of the pipeline list.
+The fit sizes a column to its widest cell, so these widths apply
+only with `list-mode-fit-columns' nil.  A numeric column aligns its
+cells to the right, as a printed table does.")
 
 (defvar-local gitlab-pipeline--jobs nil
   "Hash table of the jobs of the expanded pipelines of a list buffer.
@@ -226,54 +234,115 @@ collection answers that the answer belongs to.
 
 The table belongs to the buffer, so an automatic refresh never
 collapses an expanded row and an answer that cannot change stays.
-Killing the buffer drops the table.")
+Killing the buffer drops the table.  The rows of the table are row
+objects, which a refresh rebuilds, so the answer and not the row
+holds the state.")
 
 (put 'gitlab-pipeline--jobs 'permanent-local t)
 
 (defvar-local gitlab-pipeline--refresh-tick 0
   "Number of collection answers that the current list buffer saw.
-`gitlab-pipeline--reconcile-jobs' reads the count, so a running
+`gitlab-pipeline--outdate-jobs' reads the count, so a running
 pipeline takes one jobs fetch per collection answer and not one per
 render.")
 
 (put 'gitlab-pipeline--refresh-tick 'permanent-local t)
 
-(defun gitlab-pipeline--rows (data)
-  "Return an alist of pipeline ID to row for DATA."
-  (mapcar (lambda (pipeline)
-            (cons (gitlab-data-id-string
-                   (gitlab-data-field "id" pipeline))
-                  pipeline))
-          data))
+(cl-defstruct (gitlab-pipeline-row (:include gitlab-list-row)
+                                   (:constructor gitlab-pipeline-row-create))
+  "Row of the pipeline list.")
 
-(defun gitlab-pipeline--entries (data)
-  "Return `tabulated-list-entries' for pipeline DATA."
-  (mapcar
-   (lambda (pipeline)
-     (let* ((id (gitlab-data-id-string
-                 (gitlab-data-field "id" pipeline)))
-            (status (gitlab-data-field-string "status" pipeline))
-            (ref (gitlab--format-branch
-                  (gitlab-data-field "ref" pipeline)
-                  (gitlab-data-field "tag" pipeline)))
-            (source (gitlab-data-field-string "source" pipeline))
-            (updated (gitlab-list--date-cell
-                      (gitlab-data-field "updated_at" pipeline))))
-       (list id
-             (vector
-              (gitlab-list--id-cell id 'gitlab-pipeline-id)
-              (gitlab--propertize status (or (gitlab--status-face status)
-                                             'default))
-              ref
-              source
-              updated))))
-   data))
+(cl-defmethod list-row-cells ((row gitlab-pipeline-row) _columns)
+  "Return the cells of the pipeline ROW."
+  (let* ((pipeline (gitlab-list-row-data row))
+         (status (gitlab-data-field-string "status" pipeline))
+         (ref (gitlab--format-branch
+               (gitlab-data-field "ref" pipeline)
+               (gitlab-data-field "tag" pipeline)))
+         (source (gitlab-data-field-string "source" pipeline))
+         (updated (gitlab-list--date-cell
+                   (gitlab-data-field "updated_at" pipeline))))
+    (vector
+     (gitlab-list--id-cell (gitlab-list-row-id row) 'gitlab-pipeline-id)
+     (gitlab--propertize status (or (gitlab--status-face status)
+                                    'default))
+     ref
+     source
+     updated)))
+
+(cl-defstruct (gitlab-job-row (:include gitlab-list-row)
+                              (:constructor gitlab-job-row-create))
+  "Row of the jobs of one pipeline list row.
+The key is a cons of the pipeline ID and the job ID, so a job never
+meets a pipeline of the same number.")
+
+(cl-defmethod list-row-cells ((row gitlab-job-row) _columns)
+  "Return the cells of the job ROW.
+The five columns of the pipeline list read the job: the job ID,
+the status, the name, the stage and the finish time or the time
+that the job runs."
+  (let* ((job (gitlab-list-row-data row))
+         (id (gitlab-list-row-id row))
+         (status (gitlab-data-field-string "status" job))
+         (name (gitlab-data-field-string "name" job)))
+    (vector
+     (gitlab--nav-string (gitlab--propertize id 'gitlab-id)
+                         'gitlab-job-id id
+                         (format "Job %s (%s)" name id))
+     (gitlab--propertize status (or (gitlab--status-face status)
+                                    'default))
+     name
+     (gitlab-data-field-string "stage" job)
+     (gitlab-pipeline--job-time-cell job))))
+
+(cl-defmethod list-row-visit ((row gitlab-job-row))
+  "Open the log of the job of ROW.
+The row names the pipeline that holds the job, so the log walks up
+without a request."
+  (gitlab-display-job-log
+   (gitlab-list-row-id row)
+   (gitlab-data-field-string "name" (gitlab-list-row-data row))
+   (gitlab-list--parent-id row)))
+
+(defun gitlab-pipeline--job-time-cell (job)
+  "Return the Updated cell of JOB.
+A job that ended shows the time of its end.  A job that still runs
+shows the time that it runs, so a reader sees the age of a slow job
+in the column that holds the pipeline time."
+  (let ((finished (gitlab-data-field "finished_at" job))
+        (status (gitlab-data-field-string "status" job)))
+    (cond
+     ((and (stringp finished) (not (string-empty-p finished)))
+      (gitlab-list--date-cell finished))
+     ((gitlab--transitional-state-p status)
+      (if-let* ((seconds (gitlab--elapsed-seconds
+                          (gitlab-data-field "started_at" job))))
+          (gitlab--propertize (format "running %s"
+                                      (gitlab--format-duration seconds))
+                              'gitlab-date)
+        "-"))
+     (t "-"))))
+
+(defun gitlab-pipeline--rows (data)
+  "Return the list rows of pipeline DATA."
+  (mapcar (lambda (pipeline)
+            (let ((id (gitlab-data-id-string
+                       (gitlab-data-field "id" pipeline))))
+              (gitlab-pipeline-row-create
+               :key id
+               :id id
+               :kind 'pipeline
+               :number (string-to-number id)
+               :expandable t
+               :data pipeline)))
+          data))
 
 (defun gitlab-pipeline--fetch-list (success error)
   "Fetch the pipeline list for the current list buffer.
 Call SUCCESS with the decoded array, or ERROR with a condition.
-The function counts the answer and outdates the jobs of a running
-pipeline once per answer."
+The function counts the answer, outdates the jobs of a running
+pipeline once per answer, and prints the table again when the
+collection did not change, because then no render follows."
   (let ((buffer (current-buffer)))
     (gitlab-pipeline-list-async
      (lambda (data)
@@ -283,27 +352,29 @@ pipeline once per answer."
                  (1+ (or gitlab-pipeline--refresh-tick 0)))
            (when (and (gitlab-pipeline--outdate-jobs data)
                       (equal data gitlab--last-data))
-             ;; `gitlab--refresh-done' renders no unchanged answer,
-             ;; so the buffer prints its rows here and the child rows
-             ;; of a live pipeline fetch their jobs again.
-             (gitlab-pipeline--jobs-reprint))))
+             ;; No render follows an answer that did not change, so
+             ;; the table renders here: fresh rows read the jobs of a
+             ;; live pipeline again instead of the rows that an
+             ;; earlier answer installed.
+             (gitlab--force-render))))
        (funcall success data))
      error
      gitlab-list--arguments)))
 
-(defun gitlab-pipeline--open-row (id)
-  "Open the pipeline list row ID.
-A parent row opens its detail buffer.  A job row opens the log of
-the job, and it names the pipeline of the job, so the log can walk
-up without a request.  A note row reports a fetch, so it opens the
-pipeline that the fetch belongs to."
-  (cond
-   ((not (consp id)) (gitlab-display-pipeline id))
-   ((stringp (car id))
-    (gitlab-display-job-log (cdr id)
-                            (gitlab-pipeline--job-name (car id) (cdr id))
-                            (car id)))
-   (t (gitlab-display-pipeline (cdr id)))))
+(defun gitlab-pipeline-list-toggle-row ()
+  "Expand or collapse the row at point.
+The first expansion of a pipeline whose jobs answer failed drops
+that answer, so a transient failure retries on the next expansion
+and needs no refresh of the whole table."
+  (interactive nil gitlab-pipeline-list-mode)
+  (let ((row (gitlab-list--row-at-point)))
+    (when (and (gitlab-pipeline-row-p row)
+               (not (list-row-expanded row)))
+      (let ((id (gitlab-list-row-id row)))
+        (when (plist-get (gitlab-pipeline--jobs-state id) :error)
+          (gitlab-pipeline--forget-jobs id)
+          (list-mode-forget-children row)))))
+  (list-mode-toggle-row))
 
 (define-derived-mode gitlab-pipeline-list-mode gitlab-list-mode
   "GitLab Pipelines"
@@ -316,19 +387,12 @@ time or the time that the job runs.  A double click toggles the row
 as well, and one left click keeps the selection."
   :group 'gitlab
   :interactive nil
-  (setq-local tabulated-list-format gitlab-pipeline-list-format)
-  (setq-local tabulated-list-sort-key '("Updated" . t))
+  (setq-local list-mode-columns gitlab-pipeline-list-format)
+  (setq-local list-mode-default-sort-key '("Updated" . t))
   (setq-local gitlab-list--kind 'pipeline)
   (setq-local gitlab-list--fetch-function #'gitlab-pipeline--fetch-list)
-  (setq-local gitlab-list--entries-function #'gitlab-pipeline--entries)
   (setq-local gitlab-list--rows-function #'gitlab-pipeline--rows)
-  (setq-local gitlab-list--open-function #'gitlab-pipeline--open-row)
-  (setq-local gitlab-list--child-function #'gitlab-pipeline--child-entries)
-  (setq-local gitlab-list--child-reset-function
-              #'gitlab-pipeline--forget-jobs)
-  (setq-local gitlab-list--row-id-function
-              #'gitlab-pipeline--row-id-string)
-  (setq-local gitlab-list--row-data-function #'gitlab-pipeline--row-data)
+  (list-mode-init)
   (add-hook 'kill-buffer-hook #'gitlab-pipeline--cancel-jobs nil t))
 
 ;;;###autoload
@@ -353,17 +417,10 @@ context prompts for the project, because neither a Git remote nor
        (lambda ()
          (setq-local gitlab-list--arguments arguments))))))
 
-(define-key gitlab-pipeline-list-mode-map [double-mouse-1]
-            #'gitlab-list-mouse-toggle)
-(define-key gitlab-pipeline-list-mode-map [follow-link]
-            #'gitlab-list--click-selects-row)
+(define-key gitlab-pipeline-list-mode-map (kbd "TAB")
+            #'gitlab-pipeline-list-toggle-row)
 
 ;;; Expanded job rows
-
-(defun gitlab-pipeline--indent ()
-  "Return the indentation of a child row of the pipeline list."
-  (declare (pure t) (side-effect-free t))
-  (make-string (max gitlab-list-expand-indent 0) ?\s))
 
 (defun gitlab-pipeline--jobs-state (pipeline-id)
   "Return the jobs state plist of PIPELINE-ID, or nil."
@@ -385,8 +442,8 @@ Return the new state."
 
 (defun gitlab-pipeline--forget-jobs (pipeline-id)
   "Forget the jobs of PIPELINE-ID and cancel their fetch.
-`gitlab-list--child-reset-function' runs this function, so the
-next expansion of the row asks GitLab again."
+A pipeline that left the table runs this function, so a buffer
+that another display reuses keeps no row of the old collection."
   (let ((state (gitlab-pipeline--jobs-state pipeline-id)))
     (when-let* ((process (plist-get state :process)))
       (when (processp process)
@@ -396,10 +453,14 @@ next expansion of the row asks GitLab again."
 
 (defun gitlab-pipeline--jobs-fetch (pipeline-id)
   "Fetch the jobs of PIPELINE-ID for the current list buffer.
-Return the process object.  A previous answer stays in place, so a
-reader sees the rows of a live pipeline while the new fetch runs.
-The state of the row counts the collection answer, so a refresh
-moves it on and a render of the same answer never fetches twice."
+Return the process object, or nil when the request could not start.
+A request that signals before it starts a process stores its
+condition, because no callback would ever report it and the row
+would wait on a fetch that does not run.  A previous answer stays in
+place, so a reader sees the rows of a live pipeline while the new
+fetch runs.  The state of the row counts the collection answer, so a
+refresh moves it on and a render of the same answer never fetches
+twice."
   (let ((buffer (current-buffer))
         process)
     (gitlab-pipeline--jobs-set pipeline-id
@@ -408,21 +469,40 @@ moves it on and a render of the same answer never fetches twice."
                                :stale nil
                                :tick gitlab-pipeline--refresh-tick)
     (setq process
-          (gitlab-pipeline-jobs-async
-           pipeline-id
-           (lambda (jobs)
-             (when (buffer-live-p buffer)
-               (with-current-buffer buffer
-                 (gitlab-pipeline--jobs-arrive pipeline-id jobs))))
-           (lambda (error)
-             (when (buffer-live-p buffer)
-               (with-current-buffer buffer
-                 (gitlab-pipeline--jobs-fail pipeline-id error))))))
-    (gitlab-pipeline--jobs-set pipeline-id :process process)
+          (condition-case error
+              (gitlab-pipeline-jobs-async
+               pipeline-id
+               (lambda (jobs)
+                 (when (buffer-live-p buffer)
+                   (with-current-buffer buffer
+                     (gitlab-pipeline--jobs-arrive pipeline-id jobs))))
+               (lambda (error)
+                 (when (buffer-live-p buffer)
+                   (with-current-buffer buffer
+                     (gitlab-pipeline--jobs-fail pipeline-id error)))))
+            (error
+             (gitlab-pipeline--jobs-set pipeline-id
+                                        :process nil
+                                        :error error)
+             nil)))
+    (when process
+      (gitlab-pipeline--jobs-set pipeline-id :process process))
     process))
 
+(defun gitlab-pipeline--show-jobs (pipeline-id)
+  "Install the stored job rows of PIPELINE-ID in the current buffer.
+A fetch callback runs here, so the function reads the row that the
+table prints now: a refresh replaces the row object that started
+the fetch, and the answer belongs to the pipeline and not to that
+object.  A bookmark target that waits for one of these rows lands
+here, because the print of an answer is no render."
+  (when-let* ((row (list-mode-find-row pipeline-id)))
+    (list-mode-set-children row (gitlab-pipeline--child-rows pipeline-id))
+    (when gitlab--target
+      (gitlab--apply-target))))
+
 (defun gitlab-pipeline--jobs-arrive (pipeline-id jobs)
-  "Store the answer of PIPELINE-ID, JOBS, and print the list again."
+  "Store the answer of PIPELINE-ID, JOBS, and show its rows."
   (when (gitlab-pipeline--jobs-state pipeline-id)
     (gitlab-pipeline--jobs-set pipeline-id
                                :process nil
@@ -432,21 +512,21 @@ moves it on and a render of the same answer never fetches twice."
                                :jobs (if (listp jobs)
                                          (gitlab-pipeline--sort-jobs jobs)
                                        jobs))
-    (gitlab-pipeline--jobs-reprint)))
+    (gitlab-pipeline--show-jobs pipeline-id)))
 
 (defun gitlab-pipeline--jobs-fail (pipeline-id error)
-  "Store the failed fetch of PIPELINE-ID in ERROR and print again."
+  "Store the failed fetch of PIPELINE-ID in ERROR and show its rows.
+The answer of a later collection that changes the pipeline clears
+the error, so a reader retries through a refresh and never through
+a loop."
   (when (gitlab-pipeline--jobs-state pipeline-id)
-    (gitlab-pipeline--jobs-set pipeline-id :process nil :error error)
-    (gitlab-pipeline--jobs-reprint)))
-
-(defun gitlab-pipeline--jobs-reprint ()
-  "Print the rows of the current list buffer again.
-The render keeps point through the row identity, so a reader stays
-on the line that the answer changed."
-  (when (and (derived-mode-p 'gitlab-pipeline-list-mode)
-             gitlab--last-data)
-    (gitlab--render)))
+    (gitlab-pipeline--jobs-set pipeline-id
+                               :process nil
+                               :error error
+                               :loaded nil
+                               :jobs nil
+                               :stale nil)
+    (gitlab-pipeline--show-jobs pipeline-id)))
 
 (defun gitlab-pipeline--cancel-jobs ()
   "Cancel the jobs fetches of the current list buffer."
@@ -463,12 +543,13 @@ DATA is the pipeline list of the buffer.  The answer of a pipeline
 that still runs goes stale once per collection answer, so the next
 render fetches the jobs again and its child rows follow a live
 pipeline.  The answer of a final pipeline stays, because nothing
-changes it without a user action.  A pipeline that left the table
-loses its answer, so a buffer that another display reuses keeps no
-row of the old collection.  Return non-nil when an answer went
-stale."
+changes it without a user action.  A failed fetch of a pipeline
+that the new DATA changed goes stale too, so a refresh retries it.
+A pipeline that left the table loses its answer.  Return non-nil
+when an answer went stale."
   (when (hash-table-p gitlab-pipeline--jobs)
     (let ((tick (or gitlab-pipeline--refresh-tick 0))
+          (changed (not (equal data gitlab--last-data)))
           (seen (make-hash-table :test #'equal))
           (gone nil)
           (stale nil))
@@ -478,10 +559,14 @@ stale."
           (let ((state (gitlab-pipeline--jobs-state id)))
             (when (and state
                        (< (or (plist-get state :tick) -1) tick)
-                       (gitlab--transitional-state-p
-                        (gitlab-data-field-string "status" pipeline)))
+                       (or (and (plist-get state :error) changed)
+                           (and (plist-get state :loaded)
+                                (not (plist-get state :error))
+                                (gitlab--transitional-state-p
+                                 (gitlab-data-field-string
+                                  "status" pipeline)))))
               (setq stale t)
-              (gitlab-pipeline--jobs-set id :stale t)))))
+              (gitlab-pipeline--jobs-set id :stale t :error nil)))))
       (maphash (lambda (id _state)
                  (unless (gethash id seen)
                    (push id gone)))
@@ -490,119 +575,72 @@ stale."
         (gitlab-pipeline--forget-jobs id))
       stale)))
 
-(defun gitlab-pipeline--note-entry (pipeline-id text face)
+(defun gitlab-pipeline--note-row (pipeline-id text face)
   "Return a child row of PIPELINE-ID that reads TEXT with FACE.
-The row reports a fetch that still runs, a failed fetch or a
-pipeline without jobs, so it takes no command of its own."
-  (list (cons 'note pipeline-id)
-        (vector (gitlab-pipeline--indent)
-                ""
-                (gitlab--propertize text face)
-                ""
-                "")))
+The row reports a pipeline without jobs or a failed fetch, so
+opening it opens the pipeline that holds the report."
+  (gitlab-list-note-row-create
+   :key (cons 'note pipeline-id)
+   :id pipeline-id
+   :kind 'pipeline
+   :text text
+   :face face))
 
-(defun gitlab-pipeline--job-entries (pipeline-id jobs)
-  "Return the table rows of pipeline PIPELINE-ID, one per job of JOBS."
-  (mapcar (lambda (job) (gitlab-pipeline--job-entry pipeline-id job)) jobs))
+(defun gitlab-pipeline--job-rows (pipeline-id jobs)
+  "Return the list rows of PIPELINE-ID, one per job of JOBS."
+  (mapcar (lambda (job)
+            (let ((id (gitlab-data-id-string (gitlab-data-field "id" job))))
+              (gitlab-job-row-create
+               :key (cons pipeline-id id)
+               :id id
+               :kind 'pipeline
+               :number (string-to-number id)
+               :data job)))
+          jobs))
 
-(defun gitlab-pipeline--job-entry (pipeline-id job)
-  "Return the table entry of pipeline PIPELINE-ID for JOB.
-The row ID is a cons of the pipeline ID and the job ID, so a job
-never meets a pipeline of the same number.  The five columns of
-the pipeline list read the job: the job ID, the status, the name,
-the stage and the finish time or the time that the job runs."
-  (let* ((job-id (gitlab-data-id-string (gitlab-data-field "id" job)))
-         (status (gitlab-data-field-string "status" job))
-         (name (gitlab-data-field-string "name" job)))
-    (list (cons pipeline-id job-id)
-          (vector
-           (gitlab--nav-string
-            (concat (gitlab-pipeline--indent)
-                    (gitlab--propertize job-id 'gitlab-id))
-            'gitlab-job-id job-id
-            (format "Job %s (%s)" name job-id))
-           (gitlab--propertize status (or (gitlab--status-face status)
-                                          'default))
-           name
-           (gitlab-data-field-string "stage" job)
-           (gitlab-pipeline--job-time-cell job)))))
-
-(defun gitlab-pipeline--job-time-cell (job)
-  "Return the Updated cell of JOB.
-A job that ended shows the time of its end.  A job that still runs
-shows the time that it runs, so a reader sees the age of a slow job
-in the column that holds the pipeline time."
-  (let ((finished (gitlab-data-field "finished_at" job))
-        (status (gitlab-data-field-string "status" job)))
-    (cond
-     ((and (stringp finished) (not (string-empty-p finished)))
-      (gitlab-list--date-cell finished))
-     ((gitlab--transitional-state-p status)
-      (if-let* ((seconds (gitlab--elapsed-seconds
-                          (gitlab-data-field "started_at" job))))
-          (gitlab--propertize (format "running %s" (gitlab--format-duration seconds))
-                              'gitlab-date)
-        "-"))
-     (t "-"))))
-
-(defun gitlab-pipeline--child-entries (pipeline-id)
-  "Return the child rows of pipeline PIPELINE-ID.
-A row without an answer starts the jobs fetch and shows the row
-that reports the fetch.  A failed fetch shows the condition and
-waits for the next collection answer, so a failure never repeats
-in a loop.  An answer that a refreshed collection outdates stays
-in place while the new fetch runs, so the rows of a live pipeline
-never vanish under the reader."
+(defun gitlab-pipeline--child-rows (pipeline-id)
+  "Return the child rows of PIPELINE-ID from the stored answer.
+The answer is one note row when the pipeline holds no job and when
+the fetch failed, so a row that reports never leaves the table."
   (let* ((state (gitlab-pipeline--jobs-state pipeline-id))
-         (loaded (plist-get state :loaded))
-         (error (plist-get state :error))
-         (jobs (plist-get state :jobs)))
-    (when (and (not (plist-get state :process))
-               (or (and (not loaded) (not error))
-                   (plist-get state :stale)))
-      (gitlab-pipeline--jobs-fetch pipeline-id))
+         (jobs (plist-get state :jobs))
+         (error (plist-get state :error)))
     (cond
-     (loaded
-      (if (null jobs)
-          (list (gitlab-pipeline--note-entry pipeline-id "No jobs."
-                                             'gitlab-date))
-        (gitlab-pipeline--job-entries pipeline-id jobs)))
      (error
-      (list (gitlab-pipeline--note-entry
+      (list (gitlab-pipeline--note-row
              pipeline-id
              (format "Jobs: %s" (gitlab--error-message error))
              'gitlab-error)))
+     ((not (plist-get state :loaded)) nil)
+     ((null jobs)
+      (list (gitlab-pipeline--note-row pipeline-id "No jobs."
+                                       'gitlab-date)))
+     (t (gitlab-pipeline--job-rows pipeline-id jobs)))))
+
+(cl-defmethod list-row-children ((row gitlab-pipeline-row))
+  "Return the job rows of ROW, or :pending while their fetch runs.
+A row without an answer starts the fetch and reports it.  A
+pipeline whose collection answer moved on keeps the rows that it
+shows while the new answer loads, so a live pipeline never empties
+under the reader.  A failed fetch answers one row that names it and
+waits for the next collection answer that changes the pipeline."
+  (let* ((id (gitlab-list-row-id row))
+         (state (gitlab-pipeline--jobs-state id)))
+    (cond
+     ((and (plist-get state :loaded)
+           (not (plist-get state :stale)))
+      (gitlab-pipeline--child-rows id))
+     ((plist-get state :loaded)
+      (unless (plist-get state :process)
+        (gitlab-pipeline--jobs-fetch id))
+      (gitlab-pipeline--child-rows id))
+     ((plist-get state :error)
+      (gitlab-pipeline--child-rows id))
+     ((plist-get state :process) :pending)
+     ((gitlab-pipeline--jobs-fetch id) :pending)
      (t
-      (list (gitlab-pipeline--note-entry pipeline-id "Loading jobs..."
-                                         'gitlab-date))))))
-
-(defun gitlab-pipeline--row-id-string (id)
-  "Return the ID string of the list row ID.
-A job row names the job.  A note row names the pipeline, because it
-reports the fetch of that pipeline."
-  (declare (pure t) (side-effect-free t))
-  (if (consp id) (cdr id) id))
-
-(defun gitlab-pipeline--row-data (id)
-  "Return the decoded row data of the list row ID.
-A parent row comes from the collection, a job row from the jobs of
-its pipeline.  A note row holds no data."
-  (cond
-   ((not (consp id))
-    (alist-get id gitlab-list--rows nil nil #'equal))
-   ((stringp (car id))
-    (when-let* ((jobs (plist-get (gitlab-pipeline--jobs-state (car id))
-                                 :jobs)))
-      (seq-find (lambda (job)
-                  (equal (gitlab-data-id-string
-                          (gitlab-data-field "id" job))
-                         (cdr id)))
-                jobs)))))
-
-(defun gitlab-pipeline--job-name (pipeline-id job-id)
-  "Return the name of the job PIPELINE-ID holds under JOB-ID."
-  (when-let* ((row (gitlab-pipeline--row-data (cons pipeline-id job-id))))
-    (gitlab-data-field-string "name" row)))
+      ;; The request could not start, and its condition names why.
+      (gitlab-pipeline--child-rows id)))))
 
 ;;; Pipeline detail
 

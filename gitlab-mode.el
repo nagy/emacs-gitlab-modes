@@ -28,24 +28,25 @@
 ;; The display layer: a detail base mode and a list base mode.  The
 ;; detail mode derives from `magit-section-mode' and renders one
 ;; GitLab object as a tree of sections.  The list mode derives from
-;; `tabulated-list-mode' and renders a collection as a table.
+;; `list-mode' and renders a collection as a table of row structs.
 ;;
 ;; A row of a list buffer expands into child rows through
-;; `gitlab-list--child-function', and a mode that fetches the child
-;; rows answers the row that reports a fetch in flight.  The child
-;; rows follow their parent in the table, so the sort of the table
-;; keeps a row and its children together.  The set of expanded rows
-;; belongs to the buffer, so an automatic refresh never collapses a
-;; row under the reader.  `gitlab-list--stamp-child' marks every cell
-;; of a child row with its parent, so a command at a child row
-;; reaches the parent and a render keeps the line of the parent.
+;; `list-row-children': the local commits of a merge request and the
+;; jobs of a pipeline.  The library keeps the expansion state of the
+;; buffer and sorts every level, so an automatic refresh keeps the
+;; open rows open and a child row never separates from its parent.  A
+;; child row whose answer comes from a request answers `:pending' and
+;; installs its rows through `list-mode-set-children' when the answer
+;; lands, so the table prints a placeholder line meanwhile.
 ;;
 ;; Both modes keep themselves current through `auto-revert-mode'.
-;; The buffer-local `buffer-stale-function' decides when a refresh is
-;; due; `revert-buffer-function' starts the asynchronous fetch.  The
-;; fetch never blocks Emacs, so a slow GitLab server does not freeze
-;; the editor.  A refresh requested during a running fetch is served
-;; when that fetch completes.
+;; The staleness test decides when a refresh is due, and the revert
+;; path starts the asynchronous fetch: a detail buffer sets
+;; `buffer-stale-function' and `revert-buffer-function' itself, and a
+;; list buffer names `list-mode-stale-function' and
+;; `list-mode-refresh-function'.  The fetch never blocks Emacs, so a
+;; slow GitLab server does not freeze the editor.  A refresh requested
+;; during a running fetch is served when that fetch completes.
 ;;
 ;; Unchanged data is not rendered again.  `equal' compares the two
 ;; decoded alists, so point, marks and the window start survive an
@@ -63,8 +64,9 @@
 ;; of point before the render and restores it after the render.  The
 ;; record names the section and the distance from its start, so a
 ;; refresh keeps the reader even when lines above changed.  A list
-;; buffer records the identity of its row instead, and a buffer
-;; without a section falls back to the text of the line.
+;; buffer keeps point through the key path of its row, which the
+;; library restores by itself, and a buffer without a section falls
+;; back to the text of the line.
 ;;
 ;; Display buffers are views, not files: `default-directory' is the
 ;; project root of the buffer that opened the display, so project.el,
@@ -147,19 +149,19 @@
 ;; signals a user error, and a write outside the detail buffer of the
 ;; same object asks for confirmation.
 ;;
-;; A list mode derives from `tabulated-list-mode'.  RET opens the row,
-;; c copies its ID, w opens its web page and o opens it in another
-;; window.  A list whose rows hold a selection of their own serves the
-;; active region first.  `gitlab-list-sort' on S sorts by the column at
-;; point and keeps child rows with their parent; a numeric prefix
+;; A list mode derives from `list-mode'.  RET opens the row, c copies
+;; its ID, w opens its web page and o opens it in another window.  A
+;; list whose rows hold a selection of their own serves the active
+;; region first.  S sorts by the column at point; a numeric prefix
 ;; names the column and a prefix of -1 restores the order of the
 ;; collection.
 ;;
-;; A list fits every column to its rows, up to a common cap when the
-;; table is wider than the window.  A resize refits it at once.  The
-;; option `gitlab-list-fit-columns' set to nil keeps the widths of the
-;; table format.  `thing-at-point' 'url on a row returns the web URL
-;; of its object.
+;; A list fits every column to its rows and refits them when the
+;; window changes size.  A column whose label is shorter than its
+;; cells declares a minimum width, or the fit shrinks it to its
+;; header.  The option `list-mode-fit-columns' set to nil keeps the
+;; widths of the column declaration.  `thing-at-point' 'url on a row
+;; returns the web URL of its object.
 ;;
 ;; A GitLab web URL opens its own buffer through
 ;; `browse-url-default-handlers', so a link in a mail, a chat or a
@@ -225,6 +227,7 @@
 (require 'cl-lib)
 (require 'goto-addr)
 (require 'json)
+(require 'list-mode)
 (require 'magit-section)
 (require 'seq)
 (require 'subr-x)
@@ -442,24 +445,6 @@ Each function receives KIND, ID and DATA: the resource kind, its
 identifier and the decoded answer.  A list buffer passes its
 collection kind in KIND and nil in ID."
   :type 'hook
-  :group 'gitlab)
-
-(defcustom gitlab-list-expand-indent 3
-  "Number of spaces that indent the child rows of an expanded row.
-A list mode that expands a row answers its child rows through
-`gitlab-list--child-function', and every cell of a child row takes
-that many spaces in front of its first column."
-  :type 'natnum
-  :group 'gitlab)
-
-(defcustom gitlab-list-fit-columns t
-  "Non-nil if a list buffer sizes its columns to the shown content.
-A fitted column takes the width of its widest cell, or the width of
-its header when that is wider.  When the columns are wider than the
-window, the widest columns shrink to one common cap, so no column
-goes below its header.  A nil value keeps the widths of the table
-format of the collection."
-  :type 'boolean
   :group 'gitlab)
 
 (defcustom gitlab-bug-reference t
@@ -799,26 +784,18 @@ runs.")
   "Buffer from which the current display buffer was opened.")
 
 (defvar-local gitlab--header-line-format nil
-  "Header line format of the current display buffer.
-A list buffer sets a format that reports the collection, a detail
-buffer keeps nil.  `gitlab--set-error' shows the error text in the
-header line and `gitlab--clear-error' restores this value.")
+  "Header line format of the current detail buffer.
+`gitlab--set-error' shows the error text in the header line and
+`gitlab--clear-error' restores this value.  A list buffer rebuilds
+its header line instead, because `list-mode' owns it.")
 
 (defvar-local gitlab-list--fetch-function nil
   "Function that fetches the collection of the current list buffer.
 It receives SUCCESS and ERROR and returns a process object or nil.")
 
-(defvar-local gitlab-list--entries-function nil
-  "Function that turns collection DATA into `tabulated-list-entries'.")
-
 (defvar-local gitlab-list--rows-function nil
-  "Function that turns collection DATA into an alist of ID to row.")
-
-(defvar-local gitlab-list--rows nil
-  "Alist of row ID to decoded row data in the current list buffer.")
-
-(defvar-local gitlab-list--open-function nil
-  "Function that opens the row ID at point in the current list buffer.")
+  "Function that turns collection DATA into the rows of the table.
+The answer is a list of row structs that include `list-row'.")
 
 (defvar-local gitlab-list--region-open-function nil
   "Function that opens the active region of the current list buffer.
@@ -829,58 +806,24 @@ point, and it signals a user error when the region names no valid
 selection.  A nil value, the default, ignores the region.  A mouse
 click names one row, so it never calls this function.")
 
+(defvar-local gitlab-list--arguments nil
+  "Extra glab arguments of the current list buffer.")
+
 (defvar-local gitlab--selection-end-function nil
   "Function that returns the end of the active selection of the buffer.
-The display layer reads the selected lines through
-`gitlab--selection-end'.  The evil layer installs a function here,
+`gitlab--selection-end' reads the selected lines of a detail buffer
+or a job log through it.  The evil layer installs a function here,
 because evil hands a remapped command a linewise selection whose
 region stops at the beginning of the last selected line, and that
 line counts as selected too.  A nil value, the default, reads
-`region-end'.")
-
-(defvar-local gitlab-list--arguments nil
-  "Extra glab arguments of the current list buffer.")
+`region-end'.  A list buffer needs no such function: a GitLab list
+reads its selection through `list-mode-region-rows', which takes
+the far end of the region into account on its own.")
 
 (defvar-local gitlab-list--kind nil
   "Kind of the collection in the current list buffer.
 The value is `merge-request' or `pipeline'.  `gitlab-change-functions'
 receives this value because a list buffer has no single ID.")
-
-(defvar-local gitlab-list--child-function nil
-  "Function that returns the child rows of an expanded list row.
-The function receives the row ID and answers nil for a row without
-child rows, or a list of table entries in the form that
-`tabulated-list-entries' documents.  The base mode indents no cell
-of its own, so a mode that shows a child row in a table puts the
-indentation of `gitlab-list-expand-indent' in that row.  A mode
-that fetches the child rows starts the fetch here and answers the
-row that reports a fetch in flight.")
-
-(defvar-local gitlab-list--child-reset-function nil
-  "Function that forgets the child rows of one list row.
-The function receives a row ID.  `gitlab-list-toggle-expansion'
-calls it just before it expands the row, so a mode can retry a
-fetch that failed.  A nil value keeps the child rows of the mode.")
-
-(defvar-local gitlab-list--row-id-function nil
-  "Function that returns the plain ID string of a list row ID.
-The value is nil when the row ID already serves, as it does for a
-merge request IID.  A mode that keys a child row by a composite ID
-sets this function, so `c', the bookmark target and the export read
-the object ID and not the composite.")
-
-(defvar-local gitlab-list--row-data-function nil
-  "Function that returns the decoded data of one list row.
-The function receives a row ID and answers an alist or nil.  A list
-mode sets it when the row data of a child row lives outside
-`gitlab-list--rows'.")
-
-(defvar-local gitlab-list--expanded nil
-  "Hash table of the row IDs that the current list buffer shows expanded.
-The table speaks of the buffer alone, so an automatic refresh keeps
-every expanded row open.  Killing the buffer drops the table.")
-
-(put 'gitlab-list--expanded 'permanent-local t)
 
 ;;; Small helpers
 
@@ -925,6 +868,16 @@ as a project."
     (setq-local gitlab--context-local (and context (equal context remote)))
     (unless group
       (gitlab--remember-repository context))))
+
+(defun gitlab--selection-end ()
+  "Return the end of the active selection of the current buffer.
+The value is the `region-end' unless `gitlab--selection-end-function'
+names another end, which the evil layer does for a linewise visual
+selection.  A list buffer reads its rows through
+`list-mode-region-rows' instead."
+  (if gitlab--selection-end-function
+      (funcall gitlab--selection-end-function)
+    (region-end)))
 
 (defun gitlab--local-checkout-p ()
   "Return non-nil when the buffer shows the local checkout.
@@ -1034,7 +987,8 @@ upper bound of `gitlab-refresh-interval'."
 
 (defun gitlab--buffer-stale-p (&optional _noconfirm)
   "Return non-nil when the current display buffer needs a refresh.
-This is `buffer-stale-function' for both display modes.  An
+This is `buffer-stale-function' of a detail buffer and the answer of
+`list-mode-stale-function' in a list buffer.  An
 in-flight fetch is never interrupted.  With
 `gitlab-refresh-visible-only', a buffer in no window is never
 stale.  With `gitlab-refresh-finished-pipelines', a settled
@@ -1061,7 +1015,12 @@ pipeline buffer is never stale."
 (defun gitlab--clear-error ()
   "Forget the last fetch error of the current buffer."
   (setq gitlab--last-error nil)
-  (setq-local header-line-format gitlab--header-line-format)
+  ;; A list buffer takes its header line from the library, which
+  ;; rebuilds it on every print and on every sort, so the mode builds
+  ;; it again instead of restoring a snapshot of it.
+  (if (derived-mode-p 'list-mode)
+      (tabulated-list-init-header)
+    (setq-local header-line-format gitlab--header-line-format))
   (setq-local mode-line-process nil))
 
 (defun gitlab--set-error (error)
@@ -1098,10 +1057,12 @@ A fetch that chains a second request stores it in the
 (defun gitlab--revert-buffer (&rest _arguments)
   "Fetch and render the current display buffer again.
 Ignoring ARGUMENTS, as `revert-buffer-function' requires.  A
-list buffer fetches its collection, a detail buffer its object.
-The fetch is asynchronous, so this function returns immediately."
-  (if gitlab-list--fetch-function
-      (gitlab-list--refresh)
+list buffer reverts through `list-mode-revert', which reads the
+collection through `list-mode-refresh-function', and a detail
+buffer fetches its object.  The fetch is asynchronous, so this
+function returns immediately."
+  (if (derived-mode-p 'list-mode)
+      (list-mode-revert)
     (gitlab--refresh)))
 
 (defun gitlab--refresh ()
@@ -1184,12 +1145,15 @@ buffer that sent it, and a dead buffer drops every cached list."
 (defun gitlab--render ()
   "Render `gitlab--last-data' in the current buffer.
 Keep point on the line that it was on before the render, by the
-section of a detail buffer or by the row of a list buffer, and
-keep the column.  Every other window that shows the buffer
-keeps the line of its own point too, because the render erases the
-text that a window point marker points into.  A buffer with a
-position target moves point to that target instead."
-  (let ((record (gitlab--point-record))
+section of a detail buffer or by the key path of a list row, and
+keep the column.  A list buffer needs no record of its own, because
+`list-mode' restores point by the key path of the printed line.  Every
+other window that shows the buffer keeps the line of its own point
+too, because the render erases the text that a window point marker
+points into.  A buffer with a position target moves point to that
+target instead."
+  (let ((record (unless (derived-mode-p 'list-mode)
+                  (gitlab--point-record)))
         (windows (gitlab--window-records)))
     (let ((inhibit-read-only t))
       (funcall (or gitlab--render-function #'gitlab--render-default)
@@ -1200,7 +1164,7 @@ position target moves point to that target instead."
       (let ((magit-section-cache-visibility nil))
         (magit-section-show magit-root-section)))
     (unless (gitlab--apply-target)
-      (gitlab--restore-point record))
+      (when record (gitlab--restore-point record)))
     (gitlab--restore-window-points windows)
     (gitlab--update-list-buffers-directory)))
 
@@ -1251,17 +1215,18 @@ because it holds no section tree."
 
 (defun gitlab--line-identity ()
   "Return the identity of the line of point, or nil.
-The identity is a cons of a kind and a value: `row' and the list row
-ID, or `text' and a cons of the text of the line and its ordinal
-among the equal lines above it.  A detail buffer keeps point
-through the section at point instead, which `gitlab--point-record'
-reads.  A child row of an expanded list row answers with the parent
-row, so a render that replaces the child row keeps the place
-through the parent.  A line of whitespace alone has no identity,
-because its text would match every blank line."
-  (or (when-let* ((id (tabulated-list-get-id)))
-        (cons 'row (or (gitlab--line-property 'gitlab-list-parent-id)
-                       id)))
+The identity is a cons of a kind and a value: `row' and the key
+path of a list row, or `text' and a cons of the text of the line
+and its ordinal among the equal lines above it.  A detail buffer
+keeps point through the section at point instead, which
+`gitlab--point-record' reads.  The key path names a child row by
+its own key and by the keys above it, so a render that replaces a
+child row keeps the place on that child.  A line of whitespace
+alone has no identity, because its text would match every blank
+line."
+  (or (when-let* ((path (and (derived-mode-p 'list-mode)
+                             (list-mode-key-path-at-point))))
+        (cons 'row path))
       (let ((text (gitlab--line-text)))
         (unless (string-empty-p text)
           (cons 'text (cons text (gitlab--line-occurrence text)))))))
@@ -1338,7 +1303,7 @@ one down, and the reader stays in the same part of the buffer."
 Return non-nil when the function found that line.  It leaves
 point at `point-min' when it found none."
   (pcase identity
-    (`(row . ,id) (gitlab-list--goto-id id))
+    (`(row . ,path) (list-mode-goto-key-path path))
     (`(text . ,line) (gitlab--goto-text line))
     (_ nil)))
 
@@ -1847,11 +1812,13 @@ DATA is the object that holds KEY, when the caller has it."
   "Move point to the first line whose PROPERTY equals VALUE.
 Return non-nil when the function found a line.  The renderers
 attach the text properties that this helper reads, so a bookmark
-can name a field line or a job row instead of a buffer position."
+can name a field line or a job row instead of a buffer position.
+A list row indents its first cell, so the property can start behind
+the beginning of the line, and the helper reads the whole line."
   (goto-char (point-min))
   (let ((found nil))
     (while (and (not found) (not (eobp)))
-      (when (equal (get-text-property (point) property) value)
+      (when (equal (gitlab--line-property property) value)
         (setq found t))
       (unless found (forward-line 1)))
     (if found
@@ -2329,8 +2296,11 @@ buffer and on a list row."
 
 ;;; Detail mode
 
-(defun gitlab--init-display-buffer ()
-  "Wire the current buffer into the asynchronous refresh pipeline."
+(defun gitlab--init-display-buffer (&optional list-p)
+  "Wire the current buffer into the asynchronous refresh pipeline.
+LIST-P prepares a list buffer, which takes its revert and its
+staleness test from `list-mode'; every other buffer fetches its own
+object through this layer."
   (gitlab--kill-pending)
   (gitlab--use-project-directory
    nil gitlab-repository
@@ -2339,8 +2309,9 @@ buffer and on a list row."
   (setq-local bookmark-make-record-function #'gitlab--bookmark-make-record)
   (when gitlab--pending-target
     (setq-local gitlab--target gitlab--pending-target))
-  (setq-local revert-buffer-function #'gitlab--revert-buffer)
-  (setq-local buffer-stale-function #'gitlab--buffer-stale-p)
+  (unless list-p
+    (setq-local revert-buffer-function #'gitlab--revert-buffer)
+    (setq-local buffer-stale-function #'gitlab--buffer-stale-p))
   (add-hook 'kill-buffer-hook #'gitlab--kill-pending nil t)
   (when gitlab-auto-revert
     (setq-local auto-revert-verbose nil)
@@ -2407,7 +2378,7 @@ without blocking Emacs."
 
 (defun gitlab--init-list-buffer ()
   "Prepare the current buffer as a GitLab list buffer."
-  (gitlab--init-display-buffer)
+  (gitlab--init-display-buffer 'list)
   (setq-local truncate-lines t))
 
 (defun gitlab-list--show (buffer mode &optional setup scope)
@@ -2432,14 +2403,6 @@ a cons of `group' and a group context, or nil for a project."
     (with-current-buffer target
       (let ((gitlab--pending-scope scope))
         (funcall mode))
-      ;; `define-derived-mode' runs `kill-all-local-variables', so a
-      ;; second display of a buffer that already holds rows drops the
-      ;; header line.  The old rows would then show without column
-      ;; names until the fetch returns.  Install the header again
-      ;; before the fetch starts.
-      (when (> (buffer-size) 0)
-        (tabulated-list-init-header)
-        (setq-local gitlab--header-line-format header-line-format))
       (setq-local gitlab--origin-buffer origin)
       (gitlab--use-project-directory directory repository scope)
       (setq-local gitlab--identity (list mode nil gitlab--context))
@@ -2482,503 +2445,152 @@ a cons of `group' and a group context, or nil for a project."
   (declare (pure t) (side-effect-free t))
   (gitlab--propertize (gitlab--format-date value) 'gitlab-date))
 
-(defvar-local gitlab-list--base-format nil
-  "Table format of the current list buffer before fitting.
-`tabulated-list-format' holds the fitted format, so the fitting
-reads this value and never compounds its own answer.")
+;;; Rows
 
-(defvar-local gitlab-list--fitted-format nil
-  "Last table format that `gitlab-list--fit-columns' installed.")
+(cl-defstruct (gitlab-list-row (:include list-row)
+                               (:constructor gitlab-list-row-create))
+  "Row of a GitLab list table.
+KIND is the resource kind of the row.  ID is the plain identifier
+that `c', a bookmark and an Org link carry.  DATA is the decoded
+answer that the row prints and that a command at point reads, or
+nil for a row that reports instead of naming an object.  NUMBER is
+the value of the identity column, which that column compares."
+  kind
+  id
+  data
+  number)
 
-(defvar-local gitlab-list--fit-width nil
-  "Column budget of the last fitting, or nil before the first one.")
-
-(defun gitlab-list--width-window (&optional hint)
-  "Return the window whose width decides the columns.
-Prefer HINT while it shows the buffer, then the selected window
-while it shows the buffer, then the first window that shows it.
-The selected window alone is no answer, because it can show another
-buffer in another frame, and one buffer holds one
-`tabulated-list-format' for every window."
-  (let ((shown (get-buffer-window-list (current-buffer) nil t)))
-    (cond
-     ((memq hint shown) hint)
-     ((memq (selected-window) shown) (selected-window))
-     ((car shown))
-     (t (selected-window)))))
-
-(defun gitlab-list--available-width (&optional window)
-  "Return the column budget of WINDOW in the current buffer.
-The budget is the body width of the window less the table padding."
-  (let ((window (gitlab-list--width-window window)))
-    (max (- (window-width window) (max tabulated-list-padding 0)) 1)))
-
-(defun gitlab-list--cell-text (cell)
-  "Return the text of table CELL, or nil for a cell without text."
+(defun gitlab-list--id-of-key (key)
+  "Return the plain identifier that the row key KEY carries.
+A parent row keys on the identifier itself, and a child row keys on
+a cons of its parent and itself, so the hash of a commit row and
+the ID of a job row are the cdr of the key."
   (declare (pure t) (side-effect-free t))
-  (cond
-   ((stringp cell) cell)
-   ((and (consp cell) (stringp (car cell))) (car cell))
-   (t nil)))
+  (if (consp key) (cdr key) key))
 
-(defun gitlab-list--cell-at (cells index)
-  "Return one cell of a table row.
-CELLS holds the cells of one entry, and INDEX names the column.
-The answer is nil when the row holds no such column."
-  (declare (pure t) (side-effect-free t))
-  (cond
-   ((vectorp cells) (and (< index (length cells)) (aref cells index)))
-   ((listp cells) (nth index cells))
-   (t nil)))
-
-(defun gitlab-list--entry-cells (entry)
-  "Return the column list of table ENTRY.
-An entry is a list of an ID and a vector of cells, or a cons of an
-ID and that vector."
-  (declare (pure t) (side-effect-free t))
-  (let ((cells (cdr entry)))
-    (cond
-     ((vectorp cells) cells)
-     ((and (consp cells) (null (cdr cells)) (vectorp (car cells)))
-      (car cells))
-     (t cells))))
-
-(defun gitlab-list--column-minimum (column sort-key)
-  "Return the smallest width that COLUMN can take in a fitted table.
-SORT-KEY names the sorted column, whose header takes the indicator.
-The limit holds the header label, its right padding and the sort
-indicator of the sorted column.  `tabulated-list-init-header'
-adds that indicator as two characters."
-  (declare (pure t) (side-effect-free t))
-  (let* ((label (or (car-safe column) ""))
-         (pad (or (plist-get (nthcdr 3 column) :pad-right) 1))
-         (width (string-width label)))
-    (+ width
-       (max pad 0)
-       (if (and sort-key (equal sort-key label)) 2 0))))
-
-(defun gitlab-list--fit-widths (wants minimums available)
-  "Return the column widths that fit the content into the window.
-WANTS and MINIMUMS are vectors of one width per column, and
-AVAILABLE is the column budget.  No width goes below the minimum
-of its column.  The function finds the largest cap that keeps the
-total within AVAILABLE and clips every wider column to it, so the
-widest columns shrink together."
-  (declare (pure t) (side-effect-free t))
-  (let ((cap (let ((low 0) (high 1) (widths (length wants)))
-               (dotimes (index widths)
-                 (setq high (max high (aref wants index))))
-               (while (< low high)
-                 (let* ((middle (/ (+ low high 1) 2))
-                        (total 0))
-                   (dotimes (index widths)
-                     (setq total (+ total (max (aref minimums index)
-                                               (min (aref wants index)
-                                                    middle)))))
-                   (if (<= total available)
-                       (setq low middle)
-                     (setq high (1- middle)))))
-               low))
-        (fitted (make-vector (length wants) 0)))
-    (dotimes (index (length wants))
-      (aset fitted index (max (aref minimums index)
-                              (min (aref wants index) cap))))
-    fitted))
-
-(defun gitlab-list--fit-format (format entries available)
-  "Return FORMAT with the column widths fitted to ENTRIES.
-AVAILABLE is the number of columns that the window offers.  Every
-column keeps its label, its sort predicate and its properties."
+(defun gitlab-list--row-id (row)
+  "Return the plain identifier of the list ROW."
   (declare (side-effect-free t))
-  (let* ((count (length format))
-         (sort-key (car-safe tabulated-list-sort-key))
-         (wants (make-vector count 0))
-         (minimums (make-vector count 0)))
-    (dotimes (index count)
-      (let ((minimum (gitlab-list--column-minimum
-                      (aref format index)
-                      sort-key)))
-        (aset minimums index minimum)
-        (aset wants index minimum)))
-    (dolist (entry entries)
-      (let ((cells (gitlab-list--entry-cells entry)))
-        (dotimes (index count)
-          (when-let* ((text (gitlab-list--cell-text
-                             (gitlab-list--cell-at cells index))))
-            (aset wants index (max (aref wants index)
-                                   (string-width text)))))))
-    (let ((widths (gitlab-list--fit-widths wants minimums available))
-          (fitted (make-vector count nil)))
-      (dotimes (index count)
-        (let ((column (copy-sequence (aref format index))))
-          (when (listp column)
-            (setcar (nthcdr 1 column) (aref widths index)))
-          (aset fitted index column)))
-      (vconcat fitted))))
+  (or (gitlab-list-row-id row)
+      (gitlab-list--id-of-key (list-row-key row))))
 
-(defun gitlab-list--fit-columns (&optional window)
-  "Fit the table columns of the current list buffer to its content.
-WINDOW hints the window whose width limits the columns.  With
-`gitlab-list-fit-columns' nil the function restores the widths of
-the table format of the collection."
-  (unless (equal tabulated-list-format gitlab-list--fitted-format)
-    (setq gitlab-list--base-format tabulated-list-format))
-  (when (and gitlab-list--base-format (derived-mode-p 'gitlab-list-mode))
-    (let ((width (gitlab-list--available-width window)))
-      (setq gitlab-list--fitted-format
-            (when gitlab-list-fit-columns
-              (gitlab-list--fit-format gitlab-list--base-format
-                                       tabulated-list-entries
-                                       width))
-            gitlab-list--fit-width
-            (when gitlab-list-fit-columns width))
-      (setq tabulated-list-format (or gitlab-list--fitted-format
-                                      gitlab-list--base-format)))))
-
-(defun gitlab-list--refit (window)
-  "Fit the columns of the current list buffer and print the rows again.
-WINDOW supplies the new width.  The reprint keeps point on the
-row that holds it."
-  (gitlab-list--fit-columns window)
-  (gitlab-list--print)
-  (tabulated-list-init-header)
-  (setq-local gitlab--header-line-format header-line-format))
-
-(defvar gitlab-list--refit-buffers nil
-  "List buffers that wait for a column refit.")
-
-(defvar gitlab-list--refit-timer nil
-  "Timer that runs the pending column refits, or nil.")
-
-(defun gitlab-list--run-refits ()
-  "Refit the columns of the list buffers that wait for it."
-  (setq gitlab-list--refit-timer nil)
-  (dolist (buffer (prog1 gitlab-list--refit-buffers
-                    (setq gitlab-list--refit-buffers nil)))
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (when (and (derived-mode-p 'gitlab-list-mode)
-                   gitlab-list-fit-columns
-                   gitlab-list--base-format
-                   (not (equal (gitlab-list--available-width)
-                               gitlab-list--fit-width)))
-          (gitlab-list--refit (gitlab-list--width-window)))))))
-
-(defun gitlab-list--schedule-refit ()
-  "Queue a column refit of the current list buffer.
-`window-size-change-functions' runs during redisplay, and a reprint
-must wait for the redisplay to end, so the refit goes through a
-zero delay timer."
-  (cl-pushnew (current-buffer) gitlab-list--refit-buffers)
-  (unless (timerp gitlab-list--refit-timer)
-    (setq gitlab-list--refit-timer
-          (run-at-time 0 nil #'gitlab-list--run-refits))))
-
-(defun gitlab-list--window-size-changed (frame)
-  "Queue a column refit for the list buffers that FRAME shows.
-A resize changes the space that the columns share.  A buffer that
-no window of FRAME shows keeps the widths that it already holds."
-  (dolist (window (window-list frame 'nomini))
-    (with-current-buffer (window-buffer window)
-      (when (and (derived-mode-p 'gitlab-list-mode)
-                 gitlab-list-fit-columns
-                 gitlab-list--base-format
-                 (not (equal (gitlab-list--available-width window)
-                             gitlab-list--fit-width)))
-        (gitlab-list--schedule-refit)))))
-
-(add-hook 'window-size-change-functions #'gitlab-list--window-size-changed)
-
-;;; Sorting
-
-(defun gitlab-list--cell-sort-text (cell)
-  "Return the text that the sorting of a list column compares for CELL.
-A cell that holds no text compares as the empty string."
-  (declare (pure t) (side-effect-free t))
-  (or (gitlab-list--cell-text cell) ""))
-
-(defun gitlab-list--sorter ()
-  "Return the sorting predicate of the current list buffer, or nil.
-The predicate comes from the SORT element of the sorted column, and
-an element of t requests the default of `tabulated-list-mode', a
-string comparison of the cells.  A descending key reverses the
-predicate, so the caller sorts the parent rows alone, because the
-reversal would turn a child row in front of its parent."
-  (when (and tabulated-list-sort-key (car tabulated-list-sort-key))
-    (let* ((index (tabulated-list--column-number
-                   (car tabulated-list-sort-key)))
-           (predicate (nth 2 (aref tabulated-list-format index))))
-      (when (eq predicate t)
-        (setq predicate
-              (lambda (a b)
-                (string< (gitlab-list--cell-sort-text
-                          (gitlab-list--cell-at (cadr a) index))
-                         (gitlab-list--cell-sort-text
-                          (gitlab-list--cell-at (cadr b) index))))))
-      (when predicate
-        (if (cdr tabulated-list-sort-key)
-            (lambda (a b) (funcall predicate b a))
-          predicate)))))
-
-(defun gitlab-list--weave (entries)
-  "Return ENTRIES with the child rows of every expanded row.
-The child rows follow their parent in the list, so the sort of the
-printer never separates a row from its children."
-  (if (null gitlab-list--child-function)
-      entries
-    (let (rows)
-      (dolist (entry entries)
-        (push entry rows)
-        (when (gitlab-list--row-expanded-p (car entry))
-          (dolist (child (funcall gitlab-list--child-function (car entry)))
-            (push (list (car child)
-                        (gitlab-list--stamp-child
-                         (gitlab-list--entry-cells child) (car entry)))
-                  rows))))
-      (nreverse rows))))
-
-(defun gitlab-list--ordered-entries (entries)
-  "Return ENTRIES sorted, with the child rows behind their parent.
-ENTRIES holds the rows of the collection alone.  The sort stays
-out of reach of the child rows, so a descending order never turns
-a child in front of its parent."
-  (let ((sorter (gitlab-list--sorter)))
-    (gitlab-list--weave (if sorter
-                            (sort (copy-sequence entries) sorter)
-                          entries))))
-
-(defun gitlab-list--print ()
-  "Print the rows of the current list buffer in the order they hold.
-`tabulated-list-print' sorts the list that it receives, so the sort
-key steps aside while the function runs.  The sorted order and the
-child rows already stand in `tabulated-list-entries'."
-  (let ((tabulated-list-sort-key nil))
-    (tabulated-list-print t)))
-
-;;; Row expansion
-
-(defun gitlab-list--row-id-string (id)
-  "Return ID as the plain ID string of a list row."
+(defun gitlab-list--parent-id (row)
+  "Return the identifier of the parent row of ROW, or nil."
   (declare (side-effect-free t))
-  (if gitlab-list--row-id-function
-      (funcall gitlab-list--row-id-function id)
-    (gitlab-data-id-string id)))
+  (if (consp (list-row-key row)) (car (list-row-key row))))
 
-(defun gitlab-list--expanded-p (id)
-  "Return non-nil when the table shows the child rows of row ID."
+(defun gitlab-list--visit-id (kind id)
+  "Display the object of KIND named ID.
+A kind without a detail buffer signals a user error, so a row that
+names no GitLab object never opens something else."
+  (pcase kind
+    ('merge-request (gitlab-display-merge-request id))
+    ('work-item (gitlab-display-work-item id))
+    ('pipeline (gitlab-display-pipeline id))
+    (_ (user-error "No view for a %s" kind))))
+
+(cl-defmethod list-row-visit ((row gitlab-list-row))
+  "Display the object of ROW.
+A child row that opens something other than a detail buffer
+answers through a method of its own."
+  (gitlab-list--visit-id (gitlab-list-row-kind row)
+                         (gitlab-list--row-id row)))
+
+(cl-defstruct (gitlab-list-note-row (:include gitlab-list-row)
+                                    (:constructor gitlab-list-note-row-create))
+  "Row of a list table that reports instead of naming an object.
+TEXT is the message, FACE paints it and COLUMN is the index of the
+column that it takes."
+  text
+  face
+  column)
+
+(cl-defmethod list-row-cells ((row gitlab-list-note-row) columns)
+  "Return the cells of the note ROW for COLUMNS.
+The message takes the column of the row, which defaults to the
+first one, so a report sits where the identifier of a row starts."
+  (let ((cells (make-vector (length columns) ""))
+        (index (or (gitlab-list-note-row-column row) 0)))
+    (when (< index (length cells))
+      (aset cells index
+            (gitlab--propertize (gitlab-list-note-row-text row)
+                                (or (gitlab-list-note-row-face row)
+                                    'gitlab-date))))
+    cells))
+
+(defun gitlab-list--number-sort (a b)
+  "Compare rows A and B by the number of their identity column.
+An ID column prints a sigil, so its sorter reads the number of the
+row and never the cell."
   (declare (side-effect-free t))
-  (and (hash-table-p gitlab-list--expanded)
-       (gethash id gitlab-list--expanded)))
+  (< (or (gitlab-list-row-number a) 0)
+     (or (gitlab-list-row-number b) 0)))
 
-(defun gitlab-list--set-expanded (id value)
-  "Show the child rows of row ID when VALUE is non-nil, else hide them.
-Return VALUE."
-  (unless (hash-table-p gitlab-list--expanded)
-    (setq gitlab-list--expanded (make-hash-table :test #'equal)))
-  (if value
-      (puthash id t gitlab-list--expanded)
-    (remhash id gitlab-list--expanded))
-  value)
+;;; Reading the table
 
-(defun gitlab-list--parent-id-at-point ()
-  "Return the ID of the row that holds the child row at point, or nil."
-  (declare (side-effect-free t))
-  (gitlab--line-property 'gitlab-list-parent-id))
+(defun gitlab-list--row-at-point ()
+  "Return the GitLab row at point, or nil.
+The placeholder line of a running fetch answers nil, because it
+reports a fetch and names no object."
+  (let ((row (list-mode-row-at-point)))
+    (and (gitlab-list-row-p row) row)))
 
-(defun gitlab-list--target-expands-p (id)
-  "Return non-nil when a pending target names a child row of ID.
-A bookmark that a child row made expands the row that holds it, so
-the first render shows the child row and the jump reaches it."
-  (declare (side-effect-free t))
-  (pcase gitlab--target
-    (`(job-row ,_job ,parent) (equal parent id))
-    (_ nil)))
+(defun gitlab-list--data-at-point ()
+  "Return the decoded data of the row at point, or nil.
+The placeholder line of a running fetch and a line behind the last
+row answer nil, so a caller reads no data and no error."
+  (when-let* ((row (gitlab-list--row-at-point)))
+    (gitlab-list-row-data row)))
 
-(defun gitlab-list--row-expanded-p (id)
-  "Return non-nil when the table shows the child rows of row ID.
-A pending target that names a child row of ID expands the row for
-the whole life of the buffer, so a bookmark jump opens the row."
-  (or (gitlab-list--expanded-p id)
-      (and (gitlab-list--target-expands-p id)
-           (gitlab-list--set-expanded id t))))
-
-(defun gitlab-list--stamp-child (cells parent)
-  "Return CELLS marked as a child row of the row PARENT.
-Every cell takes the text property `gitlab-list-parent-id', so a
-command at a child row reaches its parent and a render keeps the
-line of the parent."
-  (declare (pure t) (side-effect-free t))
-  (let ((copy (copy-sequence cells)))
-    (dotimes (index (length copy))
-      (let ((cell (aref copy index)))
-        (when (and (stringp cell) (not (string-empty-p cell)))
-          (aset copy index
-                (propertize cell 'gitlab-list-parent-id parent)))))
-    copy))
-
-(defun gitlab-list--reprint ()
-  "Print the rows of the current list buffer again without a fetch."
-  (if gitlab--last-data
-      (gitlab--render)
-    (user-error "The list holds no rows")))
-
-(defun gitlab-list-toggle-expansion (&optional row)
-  "Expand or collapse the row at point, or the row ROW.
-Only a row of the collection toggles, because the child rows of
-this layer hold no children of their own.  A child row therefore
-leaves the table as it stands, so a reader who sits on a commit
-row never closes the merge request that holds it.  Expanding a
-row asks its mode to forget an answer that this call retries, and
-the mode starts a fetch when the table prints the expanded row."
-  (interactive nil gitlab-list-mode)
-  (let ((child (gitlab-list--parent-id-at-point))
-        (id (or row (gitlab-list--id-at-point))))
-    (cond
-     ((null id)
-      (user-error "No row at point"))
-     ((null gitlab-list--child-function)
-      (user-error "The current list holds no child rows"))
-     ;; A child row holds no child rows of its own, so point on one
-     ;; leaves the table alone and never closes the parent row.
-     ((and child (null row))
-      nil)
-     ((gitlab-list--expanded-p id)
-      (gitlab-list--set-expanded id nil))
-     (t
-      (when gitlab-list--child-reset-function
-        (funcall gitlab-list--child-reset-function id))
-      (gitlab-list--set-expanded id t)))
-    (unless (and child (null row))
-      (gitlab-list--reprint))))
-
-(defun gitlab-list-mouse-toggle (event)
-  "Expand or collapse the row of the click EVENT.
-A double click makes no region, so the function drops the one that
-the click started."
-  (interactive "e" gitlab-list-mode)
-  (mouse-set-point event)
-  (deactivate-mark)
-  (gitlab-list-toggle-expansion))
-
-(defun gitlab-list--parent-rows ()
-  "Return the row IDs of the collection of the current list buffer."
-  (if gitlab-list--entries-function
-      (mapcar #'car (funcall gitlab-list--entries-function gitlab--last-data))
-    nil))
-
-(defun gitlab-list-expand-all ()
-  "Expand every row of the current list buffer.
-A mode that fetches the child rows runs one fetch per row."
-  (interactive nil gitlab-list-mode)
-  (unless gitlab-list--child-function
-    (user-error "The current list holds no child rows"))
-  (dolist (id (gitlab-list--parent-rows))
-    (gitlab-list--set-expanded id t))
-  (gitlab-list--reprint))
-
-(defun gitlab-list-collapse-all ()
-  "Collapse every row of the current list buffer."
-  (interactive nil gitlab-list-mode)
-  (when (hash-table-p gitlab-list--expanded)
-    (clrhash gitlab-list--expanded))
-  (gitlab-list--reprint))
-
-(defun gitlab-list--click-selects-row (&rest _arguments)
-  "Return nil, so one click selects a row and follows no link.
-`tabulated-list-mode' binds `follow-link' to `mouse-face', and one
-click on a cell with a mouse face would then open the row.  A list
-buffer keeps the click for the selection, so a double click can
-toggle the row and the middle button can open it."
-  nil)
+(defun gitlab-list--children ()
+  "Return the top-level rows of the current list buffer in display order.
+A child row of an expanded row stays out, because it belongs to the
+parent row and not to the collection."
+  (seq-keep (lambda (pair)
+              (let ((row (car pair)))
+                (when (and (zerop (cdr pair))
+                           (gitlab-list-row-p row))
+                  (cons (gitlab-list--row-id row) nil))))
+            (list-mode-visible-rows)))
 
 (defun gitlab-list--render (_id data)
   "Render collection DATA into the current list buffer.
-`gitlab-list--ordered-entries' sorts the parent rows and puts the
-child rows of every expanded row behind its parent.
-`gitlab-list--fit-columns' sizes the columns to the rows.
-`tabulated-list-init-header' then builds the header line from
-`tabulated-list-format' and `tabulated-list-sort-key', so the
-header line names the columns and marks the sort column.  The
-function keeps that value in `gitlab--header-line-format', because
-`gitlab--clear-error' restores the value that an earlier render
-installed."
+The row builder of the mode turns DATA into the top-level rows, and
+`list-mode-set-rows' sorts them, expands the open ones and prints
+them.  A collection that answers the rows already printed prints
+nothing, so point, the window start and every open row survive an
+automatic refresh that found no change."
   (when gitlab-list--rows-function
-    (setq gitlab-list--rows (funcall gitlab-list--rows-function data)))
-  (when gitlab-list--entries-function
-    (setq tabulated-list-entries
-          (gitlab-list--ordered-entries
-           (funcall gitlab-list--entries-function data))))
-  (gitlab-list--fit-columns)
-  (gitlab-list--print)
-  (tabulated-list-init-header)
-  (setq-local gitlab--header-line-format header-line-format))
+    (list-mode-set-rows (funcall gitlab-list--rows-function data))))
 
-(define-derived-mode gitlab-list-mode tabulated-list-mode "GitLab List"
+(define-derived-mode gitlab-list-mode list-mode "GitLab List"
   "Display a collection of GitLab objects in the current buffer.
-This is the base mode for merge request and pipeline lists.  It
-derives from `tabulated-list-mode', so column sorting, column
-resizing and point keeping by row identity come for free.
+This is the base mode for merge request, work item and pipeline
+lists.  It derives from `list-mode', so the row print, the column
+fit, the sort of every level, the expansion of a row and the point
+keeping by key path come from the library.
 
 A derived mode sets `gitlab-list--fetch-function',
-`gitlab-list--entries-function', `gitlab-list--rows-function'
-and `gitlab-list--open-function'.  A mode whose rows expand sets
-`gitlab-list--child-function' as well, and
-`gitlab-list--child-reset-function' when its child rows load from
-a request.  The mode wires `auto-revert-mode' through
-`buffer-stale-function' and `revert-buffer-function'."
+`gitlab-list--rows-function', `gitlab-list--kind' and
+`list-mode-columns', then calls `list-mode-init' before it fetches.
+A row type answers `list-row-cells' and `list-row-children' through
+a method of its own, and `list-row-visit' when it opens something
+other than a detail buffer.  The mode wires `auto-revert-mode'
+through `list-mode-stale-function' and the revert of the library."
   :group 'gitlab
   :interactive nil
   (gitlab--init-list-buffer)
+  (setq-local list-mode-refresh-function #'gitlab-list--refresh)
+  (setq-local list-mode-stale-function #'gitlab--buffer-stale-p)
   (setq-local thing-at-point-provider-alist
               (cons '(url . gitlab-list--thing-at-point-url)
                     thing-at-point-provider-alist))
   (setq-local gitlab--render-function #'gitlab-list--render)
+  ;; The context menu of the library repeats the keys of this layer
+  ;; and offers a toggle for a row that never expands here.
+  (setq-local context-menu-functions
+              (remq #'list-mode-context-menu context-menu-functions))
   (setq-local truncate-lines t))
-
-(defun gitlab-list--id-at-point ()
-  "Return the row ID at point, or nil."
-  (tabulated-list-get-id))
-
-(defun gitlab-list--children ()
-  "Return the rows of the current list buffer in display order.
-Every entry is a cons of the row ID and a nil name, because a
-collection holds no name for its objects.  The function reads the
-rows that the buffer displays, so the sort column decides the order
-and a renamed buffer or a moved row keeps its meaning.  A child row
-of an expanded row stays out, because it belongs to the parent row
-and not to the collection."
-  (save-excursion
-    (goto-char (point-min))
-    (let (entries)
-      (while (not (eobp))
-        (when-let* ((id (gitlab-list--id-at-point)))
-          (unless (gitlab-list--parent-id-at-point)
-            (push (cons id nil) entries)))
-        (forward-line 1))
-      (nreverse entries))))
-
-(defun gitlab-list--goto-id (id)
-  "Move point to the row of ID.
-Return non-nil when the function found the row."
-  (goto-char (point-min))
-  (let ((found nil))
-    (while (and (not found) (not (eobp)))
-      (when (equal (gitlab-list--id-at-point) id)
-        (setq found t))
-      (unless found (forward-line 1)))
-    (if found
-        (beginning-of-line)
-      (goto-char (point-min)))
-    found))
-
-(defun gitlab-list--row-at-point ()
-  "Return the decoded row data at point, or nil.
-`gitlab-list--row-data-function' answers first, so a mode can read
-the data of a child row, and the collection alist answers last."
-  (when-let* ((id (gitlab-list--id-at-point)))
-    (or (and gitlab-list--row-data-function
-             (funcall gitlab-list--row-data-function id))
-        (alist-get id gitlab-list--rows nil nil #'equal))))
 
 (defun gitlab-list--thing-at-point-url ()
   "Return the upstream web URL of the row at point.
@@ -2986,24 +2598,8 @@ The provider answers the `url' thing of the current list line
 with the `web_url' field of the decoded row, so
 `thing-at-point', `browse-url-at-point' and every other caller
 that reads a URL work on a table row."
-  (when-let* ((row (gitlab-list--row-at-point)))
-    (gitlab-data-field "web_url" row)))
-
-(defun gitlab-list--open-at-point ()
-  "Open the row at point through the open function of the list."
-  (let ((id (gitlab-list--id-at-point)))
-    (if id
-        (funcall gitlab-list--open-function id)
-      (user-error "No row at point"))))
-
-(defun gitlab--selection-end ()
-  "Return the end of the active selection of the current buffer.
-The value is the `region-end' unless `gitlab--selection-end-function'
-names another end, which the evil layer does for a linewise visual
-selection."
-  (if gitlab--selection-end-function
-      (funcall gitlab--selection-end-function)
-    (region-end)))
+  (when-let* ((data (gitlab-list--data-at-point)))
+    (gitlab-data-field "web_url" data)))
 
 (defun gitlab-list-open ()
   "Open the row at point, or the selected rows.
@@ -3014,23 +2610,16 @@ of a merge request list do."
   (unless (and (use-region-p)
                gitlab-list--region-open-function
                (funcall gitlab-list--region-open-function))
-    (gitlab-list--open-at-point)))
-
-(defun gitlab-list-mouse-open (event)
-  "Open the row at the click EVENT."
-  (interactive "e" gitlab-list-mode)
-  (mouse-set-point event)
-  (gitlab-list--open-at-point))
+    (list-mode-visit-row)))
 
 (defun gitlab-list-copy-id ()
   "Copy the ID of the row at point to the kill ring."
   (interactive nil gitlab-list-mode)
-  (let ((id (gitlab-list--id-at-point)))
-    (if id
-        (let ((text (gitlab-list--row-id-string id)))
-          (kill-new text)
-          (message "Copied %s" text))
-      (user-error "No row at point"))))
+  (if-let* ((row (gitlab-list--row-at-point)))
+      (let ((text (gitlab-list--row-id row)))
+        (kill-new text)
+        (message "Copied %s" text))
+    (user-error "No row at point")))
 
 (defun gitlab-list-open-web ()
   "Open the web page of the row at point in a browser."
@@ -3043,12 +2632,12 @@ of a merge request list do."
 (defun gitlab-open-other-window ()
   "Open the GitLab object at point in another window.
 Do what RET does: `gitlab-list-open' in a list buffer and
-`gitlab-open-at-point' in a detail buffer.  Show the result in a
-window other than the selected one, as
-`dired-find-file-other-window' does.  A window that shows the
-buffer already is reused, else a new window is split off.  The
-commit view of Magit stays the plain RET view, because Magit owns
-the display of its buffers."
+`gitlab-open-at-point' in a detail buffer, so an active region of a
+list buffer opens as one range.  Show the result in a window other
+than the selected one, as `dired-find-file-other-window' does.  A
+window that shows the buffer already is reused, else a new window
+is split off.  The commit view of Magit stays the plain RET view,
+because Magit owns the display of its buffers."
   (interactive)
   ;; Every display path ends in `pop-to-buffer', so one overriding
   ;; action reaches a detail buffer, a list buffer, a job log and the
@@ -3060,20 +2649,6 @@ the display of its buffers."
         (gitlab-list-open)
       (gitlab-open-at-point))))
 
-(defun gitlab-list--number-sort (a b)
-  "Compare entries A and B by the number in the sort column.
-`tabulated-list-mode' passes whole `tabulated-list-entries'
-elements to a SORT predicate, not the cell strings.  The cell of
-a merge request IID carries a leading !, so keep the digits only."
-  (declare (side-effect-free t))
-  (let* ((column (tabulated-list--column-number
-                  (car tabulated-list-sort-key)))
-         (number (lambda (entry)
-                   (string-to-number
-                    (replace-regexp-in-string
-                     "[^0-9]" "" (aref (cadr entry) column))))))
-    (< (funcall number a) (funcall number b))))
-
 (defun gitlab-list--id-cell (id property &optional value)
   "Return ID as a table cell with PROPERTY set and `gitlab-id'.
 VALUE defaults to ID, and it names the object behind the cell when
@@ -3082,41 +2657,13 @@ the cell text differs from the identifier, as in a group list."
   (gitlab--nav-string (gitlab--propertize id 'gitlab-id)
                       property (or value id) "Open"))
 
-(defun gitlab-list-sort (&optional column)
-  "Sort the rows of the current list buffer by the column at point.
-A numeric prefix COLUMN names the column, and a prefix of -1
-returns the order of the collection.  A second call on the column
-that already sorts the table reverses the direction.  The child
-rows of an expanded row travel with their parent, so a sort never
-separates a row from the rows that it holds.  A direct call of
-`tabulated-list-sort' interleaves the child rows, so no code and no
-key uses it."
-  (interactive "P")
-  (when (and column (or (>= column (length tabulated-list-format))
-                        (< column -1)))
-    (user-error "Invalid column number"))
-  (if (equal column -1)
-      (setq tabulated-list-sort-key nil)
-    (let ((name (if column
-                    (car (aref tabulated-list-format column))
-                  (get-text-property (point) 'tabulated-list-column-name))))
-      (unless name
-        (user-error "Point is not in a column"))
-      (unless (nth 2 (assoc name (append tabulated-list-format nil)))
-        (user-error "Cannot sort by %s" name))
-      (if (equal name (car-safe tabulated-list-sort-key))
-          (setcdr tabulated-list-sort-key
-                  (not (cdr tabulated-list-sort-key)))
-        (setq tabulated-list-sort-key (cons name nil)))))
-  (gitlab--render))
-
 ;; The commands are defined above the keymap bindings, so the
-;; byte-compiler knows every key target.
+;; byte-compiler knows every key target.  mouse-2, TAB, S, { and }
+;; come from `list-mode-map'.  RET and o keep the commands of this
+;; layer, because a region of expanded commit rows opens as one
+;; range and the library visits the row at point alone.
 (define-key gitlab-list-mode-map (kbd "RET") #'gitlab-list-open)
 (define-key gitlab-list-mode-map (kbd "o") #'gitlab-open-other-window)
-(define-key gitlab-list-mode-map [mouse-2] #'gitlab-list-mouse-open)
-(define-key gitlab-list-mode-map (kbd "TAB") #'gitlab-list-toggle-expansion)
-(define-key gitlab-list-mode-map (kbd "S") #'gitlab-list-sort)
 (define-key gitlab-list-mode-map (kbd "c") #'gitlab-list-copy-id)
 (define-key gitlab-list-mode-map (kbd "w") #'gitlab-list-open-web)
 (define-key gitlab-list-mode-map [remap js-json-mode] #'gitlab-export-json)
@@ -3185,17 +2732,15 @@ collection bookmark keeps its meaning when the table changes."
 
 (defun gitlab--bookmark-target ()
   "Return the position target of the current display buffer, or nil.
-A list buffer returns its row, a pipeline buffer the job row or
-the field line at point, and any other detail buffer the field
-line at point.  A child row of an expanded list row names the row
-of the job and the parent row, so a jump opens the parent again."
+A list buffer returns the key path of its row, a pipeline buffer
+the job row or the field line at point, and any other detail
+buffer the field line at point.  A key path names the row and every
+row above it, so a jump reopens the parent of a child row and lands
+on the child itself."
   (cond
-   ((derived-mode-p 'gitlab-list-mode)
-    (when-let* ((id (gitlab-list--id-at-point)))
-      (if-let* ((job (gitlab--line-property 'gitlab-job-id)))
-          (cons 'job-row
-                (list job (gitlab-list--parent-id-at-point)))
-        (cons 'row (gitlab-list--row-id-string id)))))
+   ((derived-mode-p 'list-mode)
+    (when-let* ((path (list-mode-key-path-at-point)))
+      (cons 'row path)))
    (t
     (or (when-let* ((job (get-text-property (point) 'gitlab-job-id)))
           (cons 'job job))
@@ -3227,7 +2772,7 @@ scope, so a filtered table and a group table come back the same."
              (directory . ,(gitlab-cli-directory-of)))
            (when list-p
              `((arguments . ,gitlab-list--arguments)
-               (sort . ,tabulated-list-sort-key)
+               (sort . ,(list-mode-sort-key))
                (scope . ,gitlab--scope)))
            (when target
              (list (cons 'target target)))))))
@@ -3237,30 +2782,28 @@ scope, so a filtered table and a group table come back the same."
 A bookmark jump stores the field line, job row or list row of the
 saved view there, because the first render erases the buffer and
 moves point to its start.  A later refresh keeps point through the
-text property that the renderer reads.  A child row of a list
-buffer expands its parent before the render, so the child row
-stands in the table.  A child row whose fetch still runs keeps the
-target until a render shows the row, and the jump waits on the
-parent row meanwhile.  Return non-nil when a target was applied,
-so `gitlab--render' leaves that position alone."
+text property that the renderer reads.  A key path expands the rows
+above its target before the render, so a child row stands in the
+table.  A child row whose fetch still runs keeps the target until a
+render shows the row, and the jump waits on the parent row
+meanwhile.  Return non-nil when a target was applied, so
+`gitlab--render' leaves that position alone."
   (when gitlab--target
     (let ((target gitlab--target))
+      (setq gitlab--target nil)
       (pcase target
-        (`(job-row ,job ,parent)
-         (cond
-          ((gitlab--goto-property 'gitlab-job-id job)
-           (setq gitlab--target nil))
-          ((gitlab-list--goto-id parent)
-           ;; The jobs of the row still load, so the target waits for
-           ;; the render that shows the job row.
-           nil)
-          (t (setq gitlab--target nil))))
-        (_
-         (setq gitlab--target nil)
-         (pcase target
-           (`(field . ,name) (gitlab--goto-property 'gitlab-field name))
-           (`(job . ,id) (gitlab--goto-property 'gitlab-job-id id))
-           (`(row . ,id) (gitlab-list--goto-id id)))))
+        (`(field . ,name) (gitlab--goto-property 'gitlab-field name))
+        (`(job . ,id) (gitlab--goto-property 'gitlab-job-id id))
+        (`(row . ,path)
+         ;; A record of an earlier release names the row ID alone.
+         (let ((path (if (stringp path) (list path) path)))
+           (unless (list-mode-goto-key-path path)
+             ;; A row above the target still loads its child rows, so
+             ;; the target waits for the print that shows the row, and
+             ;; the jump waits on the nearest printed row meanwhile.
+             (when (cdr path)
+               (list-mode-goto-key-path (butlast path)))
+             (setq gitlab--target target)))))
       t)))
 
 (defun gitlab--bookmark-list-setup (arguments sort)
@@ -3271,7 +2814,7 @@ replaces it."
   (lambda ()
     (setq-local gitlab-list--arguments arguments)
     (when sort
-      (setq-local tabulated-list-sort-key sort))))
+      (list-mode-set-sort (car sort) (cdr sort)))))
 
 ;;;###autoload
 (defun gitlab-bookmark-jump (bookmark)

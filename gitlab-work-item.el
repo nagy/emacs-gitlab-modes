@@ -41,7 +41,7 @@
 ;;
 ;; The list columns are IID, Type, Title, State, Author, Labels and
 ;; Updated, and a group list puts the Project column first.  The row
-;; identity is the IID, or the full identifier in a group list, so an
+;; key is the IID, or the full identifier in a group list, so an
 ;; update keeps point on the same row.
 ;;
 ;; `gitlab-list-work-items' shows one project and
@@ -51,6 +51,7 @@
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'subr-x)
 (require 'gitlab-data)
 (require 'gitlab-mode)
@@ -90,28 +91,28 @@ from `gitlab--buffer-data'."
 ;;; List
 
 (defvar gitlab-work-item-list-format
-  [("IID" 7 gitlab-list--number-sort :right-align t)
+  [("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
    ("Type" 10 t)
    ("Title" 44 t)
    ("State" 10 t)
    ("Author" 20 t)
    ("Labels" 18 t)
    ("Updated" 20 t)]
-  "Table format of the work item list.
-A list buffer fits every width to its rows, so these numbers apply
-only with `gitlab-list-fit-columns' nil.  A numeric column aligns
-its cells to the right, as a printed table does.")
+  "Columns of the work item list.
+The fit sizes a column to its widest cell, so these widths apply
+only with `list-mode-fit-columns' nil.  A numeric column aligns its
+cells to the right, as a printed table does.")
 
 (defvar gitlab-work-item-group-list-format
   [("Project" 28 t)
-   ("IID" 7 gitlab-list--number-sort :right-align t)
+   ("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
    ("Type" 10 t)
    ("Title" 42 t)
    ("State" 10 t)
    ("Author" 20 t)
    ("Labels" 16 t)
    ("Updated" 20 t)]
-  "Table format of the work item list of a group.
+  "Columns of the work item list of a group.
 The Project column comes first, because one group holds the work
 items of many projects.  A project list keeps
 `gitlab-work-item-list-format' and shows no such column.")
@@ -139,48 +140,54 @@ identifier, so two projects that both hold %12 stay apart."
          'work-item iid (gitlab-work-item--row-context work-item))
       iid)))
 
-(defun gitlab-work-item--rows (data)
-  "Return an alist of work item row ID to row for DATA."
-  (mapcar (lambda (work-item)
-            (cons (gitlab-work-item--row-id work-item) work-item))
-          data))
+(cl-defstruct (gitlab-work-item-row (:include gitlab-list-row)
+                                    (:constructor gitlab-work-item-row-create))
+  "Row of the work item list.")
 
-(defun gitlab-work-item--entries (data)
-  "Return `tabulated-list-entries' for work item DATA.
+(cl-defmethod list-row-cells ((row gitlab-work-item-row) _columns)
+  "Return the cells of the work item ROW.
 A group list puts the project of the row in the leftmost cell, and
 the IID cell keeps the full identifier as its navigation target."
-  (let ((group-p (gitlab-work-item--group-p)))
-    (mapcar
-     (lambda (work-item)
-       (let* ((iid (gitlab-data-field "iid" work-item))
-              (id (gitlab-work-item--row-id work-item))
-              (type (gitlab--format-value
-                     (gitlab-data-field "issue_type" work-item)))
-              (title (gitlab-data-field-string "title" work-item))
-              (state (gitlab-data-field-string "state" work-item))
-              (author (gitlab--format-author
-                       (gitlab-data-field "author" work-item)))
-              (labels (gitlab--format-labels
-                       (gitlab-data-field "labels" work-item)))
-              (updated (gitlab-list--date-cell
-                        (gitlab-data-field "updated_at" work-item))))
-         (list id
-               (vconcat
-                (when group-p
-                  (vector (or (gitlab-work-item--row-context work-item)
-                              "-")))
-                (vector
-                 (gitlab-list--id-cell (format "%%%s"
-                                               (gitlab-data-id-string iid))
-                                       'gitlab-work-item-iid id)
-                 type
-                 title
-                 (gitlab--propertize state (or (gitlab--status-face state)
-                                               'default))
-                 author
-                 labels
-                 updated)))))
-     data)))
+  (let* ((work-item (gitlab-list-row-data row))
+         (id (gitlab-list-row-id row))
+         (iid (gitlab-data-field "iid" work-item))
+         (type (gitlab--format-value
+                (gitlab-data-field "issue_type" work-item)))
+         (title (gitlab-data-field-string "title" work-item))
+         (state (gitlab-data-field-string "state" work-item))
+         (author (gitlab--format-author
+                  (gitlab-data-field "author" work-item)))
+         (labels (gitlab--format-labels
+                  (gitlab-data-field "labels" work-item)))
+         (updated (gitlab-list--date-cell
+                   (gitlab-data-field "updated_at" work-item))))
+    (vconcat
+     (when (gitlab-work-item--group-p)
+       (vector (or (gitlab-work-item--row-context work-item) "-")))
+     (vector
+      (gitlab-list--id-cell (format "%%%s" (gitlab-data-id-string iid))
+                            'gitlab-work-item-iid id)
+      type
+      title
+      (gitlab--propertize state (or (gitlab--status-face state)
+                                    'default))
+      author
+      labels
+      updated))))
+
+(defun gitlab-work-item--rows (data)
+  "Return the list rows of work item DATA."
+  (mapcar (lambda (work-item)
+            (let ((id (gitlab-work-item--row-id work-item)))
+              (gitlab-work-item-row-create
+               :key id
+               :id id
+               :kind 'work-item
+               :number (string-to-number
+                        (gitlab-data-id-string
+                         (gitlab-data-field "iid" work-item)))
+               :data work-item)))
+          data))
 
 (defun gitlab-work-item--fetch-list (success error)
   "Fetch the work item list for the current list buffer.
@@ -198,16 +205,15 @@ and a group list puts the Project column first.  RET opens the work
 item at point; c copies its identifier and w opens its web page."
   :group 'gitlab
   :interactive nil
-  (setq-local tabulated-list-format
+  (setq-local list-mode-columns
               (if (gitlab-work-item--group-p)
                   gitlab-work-item-group-list-format
                 gitlab-work-item-list-format))
-  (setq-local tabulated-list-sort-key '("Updated" . t))
+  (setq-local list-mode-default-sort-key '("Updated" . t))
   (setq-local gitlab-list--kind 'work-item)
   (setq-local gitlab-list--fetch-function #'gitlab-work-item--fetch-list)
-  (setq-local gitlab-list--entries-function #'gitlab-work-item--entries)
   (setq-local gitlab-list--rows-function #'gitlab-work-item--rows)
-  (setq-local gitlab-list--open-function #'gitlab-display-work-item))
+  (list-mode-init))
 
 ;;;###autoload
 (defun gitlab-list-work-items (&optional all)

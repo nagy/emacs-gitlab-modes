@@ -551,17 +551,19 @@ buffer."
         (should (equal (list (format "%s..%s" (cdr range) (car range)))
                        captured))))))
 
-(defun gitlab-git-tests--list-row-data (repo data)
-  "Prepare the buffer as the merge request list of REPO and return DATA.
+(defun gitlab-git-tests--list-rows (repo data)
+  "Prepare the buffer as the merge request list of REPO and return its rows.
 REPO names a checkout that holds the local refs, and DATA holds the
 decoded merge request answers."
   (gitlab-merge-request-list-mode)
   (setq-local gitlab-cli-directory (car repo))
   (setq-local gitlab-repository "group/project")
-  (setq-local gitlab-list--rows (gitlab-merge-request--rows data))
-  data)
+  (let ((rows (gitlab-merge-request--rows data)))
+    (list-mode-set-rows rows)
+    rows))
 
-(ert-deftest gitlab-merge-request-child-entries-commits ()
+
+(ert-deftest gitlab-merge-request-children-commits ()
   "A merge request row expands into its commits, newest first."
   (skip-unless (executable-find "git"))
   (gitlab-git-tests--with-repo repo
@@ -572,43 +574,56 @@ decoded merge request answers."
                    "refs/remotes/origin/merge-requests/7/head"))
              (short (gitlab-git-tests--git directory "rev-parse" "--short"
                                           sha))
-             (data (gitlab-git-tests--list-row-data
+             (rows (gitlab-git-tests--list-rows
                     repo
                     (list (append (gitlab-git-tests--data (cdr repo))
                                   (list (cons 'sha sha))))))
-             (rows (gitlab-merge-request--child-entries "7")))
-        (ignore data)
-        (should (equal 1 (length rows)))
-        (should (equal (cons "7" sha) (car (car rows))))
-        (let ((cells (cadr (car rows))))
+             (children (list-row-children (car rows))))
+        (should (equal 1 (length children)))
+        (should (equal (cons "7" sha) (list-row-key (car children))))
+        (should (equal sha (gitlab-list-row-id (car children))))
+        (let* ((row (car children))
+               (cells (list-row-cells row gitlab-merge-request-list-format)))
           (should (equal 7 (length cells)))
-          (should (equal (concat "   " short)
-                         (substring-no-properties (aref cells 0))))
-          (should (eq 'gitlab-hash (get-text-property 3 'face (aref cells 0))))
+          (should (equal short (substring-no-properties (aref cells 0))))
+          (should (eq 'gitlab-hash (get-text-property 0 'face (aref cells 0))))
           (should (equal "second" (aref cells 1)))
           (should (equal "" (aref cells 2)))
           (should (equal "Test" (substring-no-properties (aref cells 3))))
           (should (equal "" (aref cells 4)))
           (should (equal "" (aref cells 5)))
-          (should (eq 'gitlab-date (get-text-property 0 'face (aref cells 6)))))))))
+          (should (eq 'gitlab-date (get-text-property 0 'face (aref cells 6))))
+          (should (equal (format "https://gitlab.com/group/project/-/commit/%s"
+                                 sha)
+                         (gitlab-data-field
+                          "web_url" (gitlab-list-row-data row)))))))))
 
-(ert-deftest gitlab-merge-request-child-entries-note-rows ()
+
+(ert-deftest gitlab-merge-request-children-note-rows ()
   "A row without a local ref, and a row of another project, answer a note."
   (skip-unless (executable-find "git"))
   (gitlab-git-tests--with-repo repo
     (with-temp-buffer
-      (gitlab-git-tests--list-row-data
-       repo (list (gitlab-git-tests--data (cdr repo))))
-      (let ((cells (cadr (car (gitlab-merge-request--child-entries "8")))))
-        (should (equal "   No local commit."
-                       (substring-no-properties (aref cells 0)))))
+      (let* ((data (list (append '((iid . 8))
+                                 (gitlab-git-tests--data (cdr repo)))))
+             (rows (gitlab-git-tests--list-rows repo data)))
+        (let* ((note (car (list-row-children (car rows))))
+               (cells (list-row-cells note gitlab-merge-request-list-format)))
+          (should (gitlab-list-note-row-p note))
+          (should (equal "No local commit."
+                         (substring-no-properties (aref cells 0))))))
       (setq-local gitlab--context "other/project")
       (setq-local gitlab--context-local nil)
-      (let ((cells (cadr (car (gitlab-merge-request--child-entries "7")))))
-        (should (equal "   No local commit."
+      (let* ((rows (gitlab-git-tests--list-rows
+                    repo (list (append '((iid . 8))
+                                       (gitlab-git-tests--data (cdr repo))))))
+             (cells (list-row-cells (car (list-row-children (car rows)))
+                                    gitlab-merge-request-list-format)))
+        (should (equal "No local commit."
                        (substring-no-properties (aref cells 0))))))))
 
-(ert-deftest gitlab-merge-request-child-entries-answer-head ()
+
+(ert-deftest gitlab-merge-request-children-answer-head ()
   "A head commit that the checkout holds lists commits without a ref."
   (skip-unless (executable-find "git"))
   (gitlab-git-tests--with-repo repo
@@ -616,43 +631,52 @@ decoded merge request answers."
       (let* ((directory (car repo))
              (sha (gitlab-git-tests--git
                    directory "rev-parse"
-                   "refs/remotes/origin/merge-requests/7/head")))
-        (gitlab-git-tests--list-row-data
-         repo
-         (list (append (list (cons 'iid 8) (cons 'sha sha))
-                       (gitlab-git-tests--data (cdr repo)))))
-        (let ((rows (gitlab-merge-request--child-entries "8")))
-          (should (equal 1 (length rows)))
-          (should (equal (cons "8" sha) (car (car rows)))))))))
+                   "refs/remotes/origin/merge-requests/7/head"))
+             (rows (gitlab-git-tests--list-rows
+                    repo
+                    (list (append (list (cons 'iid 8) (cons 'sha sha))
+                                  (gitlab-git-tests--data (cdr repo))))))
+             (children (list-row-children (car rows))))
+        (should (equal 1 (length children)))
+        (should (equal (cons "8" sha) (list-row-key (car children))))))))
 
-(ert-deftest gitlab-merge-request-child-entries-missing-head ()
+
+(ert-deftest gitlab-merge-request-children-missing-head ()
   "A head commit that the checkout lacks answers a note that names it."
   (skip-unless (executable-find "git"))
   (gitlab-git-tests--with-repo repo
     (with-temp-buffer
-      (let ((sha "6666666666666666666666666666666666666666"))
-        (gitlab-git-tests--list-row-data
-         repo
-         (list (append (list (cons 'iid 8) (cons 'sha sha))
-                       (gitlab-git-tests--data (cdr repo)))))
-        (let ((cells (cadr (car (gitlab-merge-request--child-entries "8")))))
-          (should (equal "   Commit 6666666 not found locally."
-                         (substring-no-properties (aref cells 0)))))))))
+      (let* ((sha "6666666666666666666666666666666666666666")
+             (rows (gitlab-git-tests--list-rows
+                    repo
+                    (list (append (list (cons 'iid 8) (cons 'sha sha))
+                                  (gitlab-git-tests--data (cdr repo))))))
+             (cells (list-row-cells (car (list-row-children (car rows)))
+                                    gitlab-merge-request-list-format)))
+        (should (equal "Commit 6666666 not found locally."
+                       (substring-no-properties (aref cells 0))))))))
 
-(ert-deftest gitlab-merge-request-child-entries-group ()
-  "A group list indents the IID cell and keeps the Project column empty."
+
+(ert-deftest gitlab-merge-request-children-group ()
+  "A group list puts the note in the IID column and leaves the project empty."
   (skip-unless (executable-find "git"))
   (gitlab-git-tests--with-repo repo
-    (with-temp-buffer
-      (gitlab-git-tests--list-row-data
-       repo (list (gitlab-git-tests--data (cdr repo))))
-      (setq-local gitlab--scope 'group)
-      (setq-local gitlab--context "group")
-      (let ((cells (cadr (car (gitlab-merge-request--child-entries "8")))))
-        (should (equal 8 (length cells)))
-        (should (equal "" (aref cells 0)))
-        (should (equal "   No local commit."
-                       (substring-no-properties (aref cells 1))))))))
+    (gitlab-test-with-environment
+     (with-temp-buffer
+       (let ((rows (gitlab-git-tests--list-rows
+                    repo
+                    (list (append '((iid . 8))
+                                  (gitlab-git-tests--data (cdr repo)))))))
+         (setq-local gitlab--scope 'group)
+         (setq-local gitlab--context "group")
+         (setq-local list-mode-columns gitlab-merge-request-group-list-format)
+         (let ((cells (list-row-cells (car (list-row-children (car rows)))
+                                      gitlab-merge-request-group-list-format)))
+           (should (equal 8 (length cells)))
+           (should (equal "" (aref cells 0)))
+           (should (equal "No local commit."
+                          (substring-no-properties (aref cells 1))))))))))
+
 
 (ert-deftest gitlab-merge-request-commit-row-data ()
   "A commit row answers its web URL to `thing-at-point'."
@@ -662,34 +686,37 @@ decoded merge request answers."
       (let* ((directory (car repo))
              (sha (gitlab-git-tests--git
                    directory "rev-parse"
-                   "refs/remotes/origin/merge-requests/7/head")))
-        (gitlab-git-tests--list-row-data
-         repo
-         (list (append (gitlab-git-tests--data (cdr repo))
-                       (list (cons 'sha sha)))))
-        (gitlab-merge-request--child-entries "7")
+                   "refs/remotes/origin/merge-requests/7/head"))
+             (rows (gitlab-git-tests--list-rows
+                    repo
+                    (list (append (gitlab-git-tests--data (cdr repo))
+                                  (list (cons 'sha sha))))))
+             (commit (car (list-row-children (car rows)))))
         (should (equal (format "https://gitlab.com/group/project/-/commit/%s"
                                sha)
                        (gitlab-data-field
-                        "web_url"
-                        (gitlab-merge-request--row-data (cons "7" sha)))))
-        (should (equal sha (gitlab-merge-request--row-id-string
-                            (cons "7" sha))))
-        (should-not (gitlab-merge-request--row-data "7"))))))
+                        "web_url" (gitlab-list-row-data commit))))
+        (should (equal sha (gitlab-list-row-id commit)))
+        (should (equal (cons "7" sha) (list-row-key commit)))))))
 
-(ert-deftest gitlab-merge-request-open-row ()
+
+(ert-deftest gitlab-merge-request-visit-row ()
   "RET opens the commit of a commit row and the request of a request row."
   (let ((opened nil))
     (cl-letf (((symbol-function 'gitlab-git-show-commit)
                (lambda (sha) (setq opened (cons 'commit sha))))
               ((symbol-function 'gitlab-display-merge-request)
                (lambda (id) (setq opened (cons 'request id)))))
-      (gitlab-merge-request--open-row (cons "7" "abc"))
+      (list-row-visit (gitlab-commit-row-create
+                       :key '("7" . "abc") :id "abc"))
       (should (equal '(commit . "abc") opened))
-      (gitlab-merge-request--open-row "7")
+      (list-row-visit (gitlab-merge-request-row-create
+                       :key "7" :id "7" :kind 'merge-request))
       (should (equal '(request . "7") opened))
-      (gitlab-merge-request--open-row (cons 'note "7"))
+      (list-row-visit (gitlab-list-note-row-create
+                       :key '(note . "7") :id "7" :kind 'merge-request))
       (should (equal '(request . "7") opened)))))
+
 
 (ert-deftest gitlab-merge-request-list-expands-commits ()
   "The list prints the commit rows of an expanded merge request."
@@ -705,20 +732,25 @@ decoded merge request answers."
         (gitlab-merge-request-list-mode)
         (setq-local gitlab-cli-directory directory)
         (setq-local gitlab-repository "group/project")
-        (gitlab-list--set-expanded "7" t)
-        (gitlab-list--render nil data)
-        (should (string-match-p "Local commits" (buffer-string)))
-        (should (string-match-p "second" (buffer-string)))
-        (goto-char (point-min))
-        (forward-line 1)
-        (should (equal (cons "7" sha) (tabulated-list-get-id)))
-        ;; A region over the rendered commit row answers that commit.
-        (set-mark (point-min))
-        (goto-char (point-max))
-        (activate-mark)
-        (should (member (cons "7" sha)
-                        (gitlab-merge-request--region-rows)))
-        (deactivate-mark)))))
+        (let ((row (car (gitlab-merge-request--rows data))))
+          (setf (list-row-expanded row) t)
+          (list-mode-set-rows (list row))
+          (list-mode-reprint)
+          (should (string-match-p "second" (buffer-string)))
+          (should (eq 2 (length (list-mode-visible-rows))))
+          (goto-char (point-min))
+          (forward-line 1)
+          (should (equal (cons "7" sha) (list-mode-key-at-point)))
+          ;; A region over the rendered commit row answers that commit.
+          (let ((transient-mark-mode t))
+            (set-mark (point-min))
+            (goto-char (point-max))
+            (activate-mark)
+            (should (equal (list sha)
+                           (mapcar #'gitlab-list-row-id
+                                   (gitlab-merge-request--region-rows))))
+            (deactivate-mark)))))))
+
 
 (ert-deftest gitlab-merge-request-list-region-exact-commits ()
   "A region over commit rows hands over exactly those commits.
@@ -740,15 +772,19 @@ expands a visual line selection before the command runs."
         (gitlab-merge-request-list-mode)
         (setq-local gitlab-cli-directory directory)
         (setq-local gitlab-repository "group/project")
-        (gitlab-list--set-expanded "7" t)
-        (gitlab-list--render nil data)
+        (let ((row (car (gitlab-merge-request--rows data))))
+          (setf (list-row-expanded row) t)
+          (list-mode-set-rows (list row))
+          (list-mode-reprint))
         ;; Every commit row as a list of its line start, its line end and
         ;; its hash, in display order.
         (goto-char (point-min))
         (while (not (eobp))
-          (let ((id (tabulated-list-get-id)))
-            (when (consp id)
-              (push (list (point) (line-end-position) (cdr id)) rows)))
+          (let ((row (list-mode-row-at-point)))
+            (when (gitlab-commit-row-p row)
+              (push (list (point) (line-end-position)
+                          (gitlab-list-row-id row))
+                    rows)))
           (forward-line 1))
         (setq rows (nreverse rows))
         (should (= 4 (length rows)))
@@ -756,13 +792,14 @@ expands a visual line selection before the command runs."
         ;; commit rows: the mark on the first row and point behind the
         ;; newline of the second one.
         (let* ((first (nth 0 rows))
-               (last (nth 1 rows)))
+               (last (nth 1 rows))
+               (transient-mark-mode t))
           (goto-char (nth 0 first))
-          (set-mark (1+ (nth 1 last)))
+          (set-mark (nth 1 last))
           (activate-mark)
-          (should (equal (list (cons "7" (nth 2 first))
-                               (cons "7" (nth 2 last)))
-                         (gitlab-merge-request--region-rows)))
+          (should (equal (list (nth 2 first) (nth 2 last))
+                         (mapcar #'gitlab-list-row-id
+                                 (gitlab-merge-request--region-rows))))
           (cl-letf (((symbol-function 'gitlab-merge-request--checkout-p)
                      (lambda (_context) t))
                     ((symbol-function 'gitlab-git-show-changes)

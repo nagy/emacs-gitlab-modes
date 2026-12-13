@@ -45,8 +45,8 @@
 ;; `gitlab-merge-merge-request' merges it.
 ;;
 ;; The list columns are IID, Title, State, Author, Branches, Labels and
-;; Updated.  The row identity is the IID, so an update keeps point on
-;; the same merge request.
+;; Updated.  The row key is the IID, so an update keeps point on the
+;; same merge request and an open row keeps its commits.
 ;;
 ;; The option `gitlab-show-author-username' adds the account name to a
 ;; user, so a user reads Name (@username).
@@ -86,10 +86,13 @@
 ;; commits, from the parent of the oldest to the newest.  A region of
 ;; one commit row shows that commit.  A region that holds commits of
 ;; two merge requests signals an error.  With evil, V selects the
-;; lines and RET or o serves the range.
+;; lines and RET or o serves the range.  The region comes from
+;; `list-mode-region-rows', so a linewise selection counts its last
+;; line with no help from this layer.
 
 ;;; Code:
 
+(require 'cl-lib)
 (require 'seq)
 (require 'subr-x)
 (require 'gitlab-data)
@@ -168,28 +171,28 @@ that invocation only."
 ;;; List
 
 (defvar gitlab-merge-request-list-format
-  [("IID" 7 gitlab-list--number-sort :right-align t)
+  [("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
    ("Title" 42 t)
    ("State" 10 t)
    ("Author" 20 t)
    ("Branches" 32 t)
    ("Labels" 18 t)
    ("Updated" 20 t)]
-  "Table format of the merge request list.
-A list buffer fits every width to its rows, so these numbers apply
-only with `gitlab-list-fit-columns' nil.  A numeric column aligns
-its cells to the right, as a printed table does.")
+  "Columns of the merge request list.
+The fit sizes a column to its widest cell, so these widths apply
+only with `list-mode-fit-columns' nil.  A numeric column aligns its
+cells to the right, as a printed table does.")
 
 (defvar gitlab-merge-request-group-list-format
   [("Project" 28 t)
-   ("IID" 7 gitlab-list--number-sort :right-align t)
+   ("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
    ("Title" 40 t)
    ("State" 10 t)
    ("Author" 20 t)
    ("Branches" 30 t)
    ("Labels" 16 t)
    ("Updated" 20 t)]
-  "Table format of the merge request list of a group.
+  "Columns of the merge request list of a group.
 The Project column comes first, because one group holds the merge
 requests of many projects.  A project list keeps
 `gitlab-merge-request-list-format' and shows no such column.")
@@ -305,54 +308,62 @@ merge request that sits behind its target branch carries
               (gitlab-merge-request--marker
                gitlab-merge-request-behind-marker 'gitlab-behind)))))
 
-(defun gitlab-merge-request--rows (data)
-  "Return an alist of merge request row ID to row for DATA."
-  (mapcar (lambda (merge-request)
-            (cons (gitlab-merge-request--row-id merge-request) merge-request))
-          data))
+(cl-defstruct (gitlab-merge-request-row
+               (:include gitlab-list-row)
+               (:constructor gitlab-merge-request-row-create))
+  "Row of the merge request list.")
 
-(defun gitlab-merge-request--entries (data)
-  "Return `tabulated-list-entries' for merge request DATA.
+(cl-defmethod list-row-cells ((row gitlab-merge-request-row) _columns)
+  "Return the cells of the merge request ROW.
 A group list puts the project of the row in the leftmost cell, and
 the IID cell keeps the full identifier as its navigation target."
-  (let ((group-p (gitlab-merge-request--group-p)))
-    (gitlab-merge-request--check-behind data)
-    (mapcar
-     (lambda (merge-request)
-       (let* ((iid (gitlab-data-field "iid" merge-request))
-              (id (gitlab-merge-request--row-id merge-request))
-              (title (let ((title (gitlab-data-field-string
-                                  "title" merge-request)))
-                       (if (gitlab--draft-p merge-request)
-                           (gitlab--propertize title 'gitlab-draft)
-                         title)))
-              (state (gitlab-merge-request--state-cell merge-request))
-              (author (gitlab--format-author
-                       (gitlab-data-field "author" merge-request)))
-              (source (gitlab--format-branch
-                       (gitlab-data-field "source_branch" merge-request)))
-              (target (gitlab--format-branch
-                       (gitlab-data-field "target_branch" merge-request)))
-              (labels (gitlab--format-labels
-                       (gitlab-data-field "labels" merge-request)))
-              (updated (gitlab-list--date-cell
-                        (gitlab-data-field "updated_at" merge-request))))
-         (list id
-               (vconcat
-                (when group-p
-                  (vector (or (gitlab-merge-request--row-context merge-request)
-                              "-")))
-                (vector
-                 (gitlab-list--id-cell (format "!%s"
-                                               (gitlab-data-id-string iid))
-                                       'gitlab-merge-request-iid id)
-                 title
-                 state
-                 author
-                 (format "%s -> %s" source target)
-                 labels
-                 updated)))))
-     data)))
+  (let* ((merge-request (gitlab-list-row-data row))
+         (iid (gitlab-data-field "iid" merge-request))
+         (title (let ((title (gitlab-data-field-string
+                              "title" merge-request)))
+                  (if (gitlab--draft-p merge-request)
+                      (gitlab--propertize title 'gitlab-draft)
+                    title)))
+         (state (gitlab-merge-request--state-cell merge-request))
+         (author (gitlab--format-author
+                  (gitlab-data-field "author" merge-request)))
+         (source (gitlab--format-branch
+                  (gitlab-data-field "source_branch" merge-request)))
+         (target (gitlab--format-branch
+                  (gitlab-data-field "target_branch" merge-request)))
+         (labels (gitlab--format-labels
+                  (gitlab-data-field "labels" merge-request)))
+         (updated (gitlab-list--date-cell
+                   (gitlab-data-field "updated_at" merge-request))))
+    (vconcat
+     (when (gitlab-merge-request--group-p)
+       (vector (or (gitlab-merge-request--row-context merge-request) "-")))
+     (vector
+      (gitlab-list--id-cell (format "!%s" (gitlab-data-id-string iid))
+                            'gitlab-merge-request-iid
+                            (gitlab-list-row-id row))
+      title
+      state
+      author
+      (format "%s -> %s" source target)
+      labels
+      updated))))
+
+(defun gitlab-merge-request--rows (data)
+  "Return the list rows of merge request DATA."
+  (gitlab-merge-request--check-behind data)
+  (mapcar (lambda (merge-request)
+            (let ((id (gitlab-merge-request--row-id merge-request)))
+              (gitlab-merge-request-row-create
+               :key id
+               :id id
+               :kind 'merge-request
+               :number (string-to-number
+                        (gitlab-data-id-string
+                         (gitlab-data-field "iid" merge-request)))
+               :expandable t
+               :data merge-request)))
+          data))
 
 (defun gitlab-merge-request--fetch-list (success error)
   "Fetch the merge request list for the current list buffer.
@@ -375,10 +386,6 @@ nothing.")
       (setq-local gitlab-merge-request--commits
                   (make-hash-table :test #'equal))))
 
-(defun gitlab-merge-request--row-data-at (id)
-  "Return the decoded merge request data of the list row ID."
-  (alist-get id gitlab-list--rows nil nil #'equal))
-
 (defun gitlab-merge-request--missing-commit (sha)
   "Return the text that reports a head commit SHA absent from the checkout.
 The text names the commit, so a reader knows what to fetch.  It
@@ -389,21 +396,21 @@ names the head alone when the answer carries no commit."
               (substring sha 0 (min 7 (length sha))))
     "No local commit."))
 
-(defun gitlab-merge-request--commit-answer (id)
-  "Return the commit answer of the merge request list row ID.
+(defun gitlab-merge-request--commit-answer (row)
+  "Return the commit answer of the merge request list ROW.
 The value is a plist with `:kind' and, for the `commits' kind, the
 `:info' plist of `gitlab-git-merge-request-commits'.  KIND is
 `commits', `foreign' for a row of another project or of a group, and
 `none' for a row whose head commit the checkout lacks."
-  (let* ((row (gitlab-merge-request--row-data-at id))
-         (sha (and row (gitlab-data-field-string "sha" row)))
-         (key (cons id sha))
+  (let* ((data (gitlab-list-row-data row))
+         (sha (and data (gitlab-data-field-string "sha" data)))
+         (key (cons (gitlab-list-row-id row) sha))
          (table (gitlab-merge-request--commit-table)))
     (when (> (hash-table-count table) 2048)
       (setq table (setq-local gitlab-merge-request--commits
                               (make-hash-table :test #'equal))))
     (or (gethash key table)
-        (puthash key (gitlab-merge-request--commit-answer-compute row)
+        (puthash key (gitlab-merge-request--commit-answer-compute data)
                  table))))
 
 (defun gitlab-merge-request--commit-answer-compute (row)
@@ -419,79 +426,25 @@ take the `foreign' and `none' kinds."
           (list :kind 'commits :info info)
         (list :kind 'none)))))
 
-(defun gitlab-merge-request--commit-record (id sha)
-  "Return the commit record of ID at the commit SHA."
-  (when-let* ((info (plist-get (gitlab-merge-request--commit-answer id) :info)))
-    (seq-find (lambda (commit)
-                (equal sha (alist-get 'sha commit)))
-              (plist-get info :commits))))
+(cl-defstruct (gitlab-commit-row (:include gitlab-list-row)
+                                 (:constructor gitlab-commit-row-create))
+  "Row of the local commits of a merge request list row.
+The key is a cons of the merge request row ID and the hash of the
+commit, so a commit that two merge requests share prints twice and
+the table keeps one key per line.")
 
-(defun gitlab-merge-request--row-data (id)
-  "Return the decoded data of the child row ID.
-A commit row answers its commit record, with the `web_url' of the
-commit page, so `w' and `thing-at-point' reach the commit.  A
-parent row answers nil, so the collection alist serves it."
-  (when (and (consp id) (stringp (car id)))
-    (when-let* ((record (gitlab-merge-request--commit-record (car id)
-                                                             (cdr id))))
-      (append record
-              (list (cons 'web_url (gitlab-web-url 'commit (cdr id))))))))
-
-(defun gitlab-merge-request--row-id-string (id)
-  "Return the plain ID string of a merge request list row ID.
-A commit row names the full commit, and a note row names the merge
-request that holds it."
-  (if (consp id)
-      (format "%s" (cdr id))
-    (gitlab-data-id-string id)))
-
-(defun gitlab-merge-request--open-row (id)
-  "Open the merge request list row ID.
-A parent row opens its detail buffer, a commit row opens the
-commit, and a note row opens the merge request that it belongs
-to."
-  (cond
-   ((not (consp id)) (gitlab-display-merge-request id))
-   ((stringp (car id)) (gitlab-git-show-commit (cdr id)))
-   (t (gitlab-display-merge-request (cdr id)))))
-
-(defun gitlab-merge-request--indent ()
-  "Return the indentation of a child row of the merge request list."
-  (declare (pure t) (side-effect-free t))
-  (make-string (max gitlab-list-expand-indent 0) ?\s))
-
-(defun gitlab-merge-request--id-index ()
-  "Return the column index of the IID cell of the current list."
-  (declare (side-effect-free t))
-  (if (gitlab-merge-request--group-p) 1 0))
-
-(defun gitlab-merge-request--child-cells ()
-  "Return the empty cells of a child row of the current list."
-  (declare (side-effect-free t))
-  (make-vector (if (gitlab-merge-request--group-p) 8 7) ""))
-
-(defun gitlab-merge-request--note-entry (id text)
-  "Return a child row of the merge request list row ID that reads TEXT.
-The row reports why a merge request shows no commit, so it takes no
-command of its own."
-  (let ((cells (gitlab-merge-request--child-cells)))
-    (aset cells (gitlab-merge-request--id-index)
-          (concat (gitlab-merge-request--indent)
-                  (gitlab--propertize text 'gitlab-date)))
-    (list (cons 'note id) cells)))
-
-(defun gitlab-merge-request--commit-entry (id commit)
-  "Return the table entry of ID for the commit COMMIT.
-The IID cell holds the short hash, and the Title, Author and
-Updated cells hold the subject, the author and the author date."
-  (let* ((sha (alist-get 'sha commit))
+(cl-defmethod list-row-cells ((row gitlab-commit-row) _columns)
+  "Return the cells of the commit ROW.
+The IID column holds the short hash, and the Title, Author and
+Updated columns hold the subject, the author and the author date."
+  (let* ((commit (gitlab-list-row-data row))
+         (sha (alist-get 'sha commit))
          (short (alist-get 'short commit))
-         (cells (gitlab-merge-request--child-cells))
-         (index (gitlab-merge-request--id-index)))
+         (index (gitlab-merge-request--id-index))
+         (cells (gitlab-merge-request--child-cells)))
     (aset cells index
           (gitlab--nav-string
-           (concat (gitlab-merge-request--indent)
-                   (gitlab--propertize short 'gitlab-hash))
+           (gitlab--propertize short 'gitlab-hash)
            'gitlab-commit-sha sha
            (format "Commit %s" short)))
     (aset cells (1+ index) (or (alist-get 'subject commit) ""))
@@ -499,53 +452,79 @@ Updated cells hold the subject, the author and the author date."
           (gitlab--format-author (alist-get 'author commit)))
     (aset cells (+ 6 index)
           (gitlab-list--date-cell (alist-get 'date commit)))
-    (list (cons id sha) cells)))
+    cells))
 
-(defun gitlab-merge-request--child-entries (id)
-  "Return the commit rows of the merge request list row ID.
-A row of another project and a row whose head commit the local
-checkout lacks answer one note row.  The commit rows come newest
-first, as a log does, and `gitlab-git-commit-limit' caps them."
-  (let* ((answer (gitlab-merge-request--commit-answer id))
+(cl-defmethod list-row-visit ((row gitlab-commit-row))
+  "Open the commit of ROW."
+  (gitlab-git-show-commit (gitlab-list-row-id row)))
+
+(defun gitlab-merge-request--note-row (id text)
+  "Return a child row of the merge request list row ID that reads TEXT.
+The row reports why a merge request shows no commit, so opening it
+opens the merge request that holds the report."
+  (gitlab-list-note-row-create
+   :key (cons 'note id)
+   :id id
+   :kind 'merge-request
+   :column (gitlab-merge-request--id-index)
+   :text text
+   :face 'gitlab-date))
+
+(cl-defmethod list-row-children ((row gitlab-merge-request-row))
+  "Return the commit rows of ROW, or one row that reports why not.
+The commits come from the local checkout, so the answer is
+synchronous and a refresh reads Git again when the head moved."
+  (let* ((id (gitlab-list-row-id row))
+         (answer (gitlab-merge-request--commit-answer row))
          (info (plist-get answer :info))
          (commits (plist-get info :commits))
          (total (plist-get info :total)))
     (pcase (plist-get answer :kind)
       ('commits
        (if (null commits)
-           (list (gitlab-merge-request--note-entry id "No commits."))
-         (append (mapcar (lambda (commit)
-                           (gitlab-merge-request--commit-entry id commit))
-                         commits)
-                 (when (< (length commits) total)
-                   (list (gitlab-merge-request--note-entry
-                          id (format "%d more commits."
-                                     (- total (length commits)))))))))
+           (list (gitlab-merge-request--note-row id "No commits."))
+         (append
+          (mapcar (lambda (commit)
+                    (gitlab-commit-row-create
+                     :key (cons id (alist-get 'sha commit))
+                     :id (alist-get 'sha commit)
+                     :kind 'merge-request
+                     :data (append commit
+                                   (list (cons 'web_url
+                                               (gitlab-web-url
+                                                'commit
+                                                (alist-get 'sha commit)))))))
+                  commits)
+          (when (< (length commits) total)
+            (list (gitlab-merge-request--note-row
+                   id (format "%d more commits."
+                              (- total (length commits)))))))))
       (_
-       (list (gitlab-merge-request--note-entry
+       (list (gitlab-merge-request--note-row
               id (gitlab-merge-request--missing-commit
                   (gitlab-data-field-string
-                   "sha" (gitlab-merge-request--row-data-at id)))))))))
+                   "sha" (gitlab-list-row-data row)))))))))
+
+(defun gitlab-merge-request--id-index ()
+  "Return the column index of the IID cell of the current list."
+  (declare (side-effect-free t))
+  (if (gitlab-merge-request--group-p) 1 0))
+
+(defun gitlab-merge-request--child-cells ()
+  "Return the empty cells of a child row of the current list.
+A child row of this layer fills the columns that it has a value
+for and leaves the others empty, so the table keeps one column
+layout for a parent row and its children."
+  (declare (side-effect-free t))
+  (make-vector (if (gitlab-merge-request--group-p) 8 7) ""))
 
 (defun gitlab-merge-request--region-rows ()
   "Return the commit rows of the active region, in display order.
-Each element is a cons of the merge request row ID and the commit
-hash.  A row that holds no commit contributes nothing, so a region
-that also covers a merge request row or a note row still answers
-its commits.  Return nil without an active region or without a
-commit row."
-  (when (use-region-p)
-    (save-excursion
-      (let ((end (gitlab--selection-end))
-            (rows nil))
-        (goto-char (region-beginning))
-        (beginning-of-line)
-        (while (< (point) end)
-          (let ((id (tabulated-list-get-id)))
-            (when (and (consp id) (stringp (car id)))
-              (push (cons (car id) (cdr id)) rows)))
-          (forward-line 1))
-        (nreverse rows)))))
+A row that holds no commit contributes nothing, so a region that
+also covers a merge request row or a note row still answers its
+commits.  Return nil without an active region or without a commit
+row."
+  (seq-filter #'gitlab-commit-row-p (list-mode-region-rows)))
 
 (defun gitlab-merge-request--open-region ()
   "Open the commit rows of the active region as one diff.
@@ -554,18 +533,19 @@ row at point.  Signal a user error when the region holds commit
 rows of two merge requests, because one diff names one request,
 and when the local checkout holds no ref of the project."
   (when-let* ((rows (gitlab-merge-request--region-rows)))
-    (let ((parents (delete-dups (mapcar #'car rows))))
+    (let ((parents (delete-dups (mapcar #'gitlab-list--parent-id rows))))
       (when (cdr parents)
         (user-error
          "The region holds the commits of two merge requests"))
       (unless (gitlab-merge-request--checkout-p gitlab--context)
         (user-error "No local checkout of %s" gitlab--context))
       (let* ((parent (car parents))
-             (row (gitlab-merge-request--row-data-at parent))
+             (row (when-let* ((parent-row (list-mode-find-row parent)))
+                    (gitlab-list-row-data parent-row)))
              (iid (if row
                       (gitlab-data-id-string (gitlab-data-field "iid" row))
                     (gitlab-data-id-string parent))))
-        (gitlab-git-show-changes iid row (mapcar #'cdr rows)))
+        (gitlab-git-show-changes iid row (mapcar #'gitlab-list-row-id rows)))
       t)))
 
 (define-derived-mode gitlab-merge-request-list-mode gitlab-list-mode
@@ -581,24 +561,17 @@ commit range, and a region of one commit row shows its commit
 view."
   :group 'gitlab
   :interactive nil
-  (setq-local tabulated-list-format
+  (setq-local list-mode-columns
               (if (gitlab-merge-request--group-p)
                   gitlab-merge-request-group-list-format
                 gitlab-merge-request-list-format))
-  (setq-local tabulated-list-sort-key '("Updated" . t))
+  (setq-local list-mode-default-sort-key '("Updated" . t))
   (setq-local gitlab-list--kind 'merge-request)
   (setq-local gitlab-list--fetch-function #'gitlab-merge-request--fetch-list)
-  (setq-local gitlab-list--entries-function #'gitlab-merge-request--entries)
   (setq-local gitlab-list--rows-function #'gitlab-merge-request--rows)
-  (setq-local gitlab-list--open-function #'gitlab-merge-request--open-row)
-  (setq-local gitlab-list--child-function
-              #'gitlab-merge-request--child-entries)
-  (setq-local gitlab-list--row-id-function
-              #'gitlab-merge-request--row-id-string)
-  (setq-local gitlab-list--row-data-function
-              #'gitlab-merge-request--row-data)
   (setq-local gitlab-list--region-open-function
-              #'gitlab-merge-request--open-region))
+              #'gitlab-merge-request--open-region)
+  (list-mode-init))
 
 ;;;###autoload
 (defun gitlab-list-merge-requests (&optional all)
@@ -902,7 +875,7 @@ too, because two projects can both hold the same IID."
            (equal gitlab--context context))
       gitlab--last-data)
      ((derived-mode-p 'gitlab-merge-request-list-mode)
-      (when-let* ((row (gitlab-list--row-at-point)))
+      (when-let* ((row (gitlab-list--data-at-point)))
         (when (and (equal (gitlab-data-id-string
                            (gitlab-data-field "iid" row))
                           iid)

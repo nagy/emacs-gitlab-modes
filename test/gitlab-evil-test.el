@@ -23,6 +23,20 @@
 
 (declare-function gitlab-export-json "gitlab-export" ())
 
+(cl-defstruct (gitlab-evil-test-row (:include gitlab-list-row)
+                                      (:constructor gitlab-evil-test-row-create))
+  "Row of the fixture table of this suite.")
+
+(cl-defmethod list-row-cells ((row gitlab-evil-test-row) _columns)
+  "Return the one cell of the fixture ROW."
+  (vector (gitlab-list-row-id row)))
+
+(defun gitlab-evil-test--rows (ids)
+  "Return the fixture rows of IDS, one row per ID string."
+  (mapcar (lambda (id)
+            (gitlab-evil-test-row-create :key id :id id))
+          ids))
+
 (ert-deftest gitlab-evil-local-mode ()
   "Each display mode adopts the evil bindings of its kind."
   (gitlab-test-with-environment
@@ -40,27 +54,34 @@
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 6 t)])
-     (setq-local tabulated-list-entries '(("1" ["one"])
-                                          ("2" ["two"])))
-     (tabulated-list-print)
-     (let* ((start (point-min))
-            (end (point-max))
-            (ids (gitlab-evil--ids-between start end)))
-       (should (equal '("1" "2") ids))))))
+     (setq-local list-mode-columns [("ID" 6 t)])
+     (list-mode-init)
+     (list-mode-set-rows (gitlab-evil-test--rows '("1" "2")))
+     (let ((transient-mark-mode t)
+           copied)
+       (goto-char (point-min))
+       (push-mark (point) t t)
+       (goto-char (point-max))
+       (activate-mark)
+       (cl-letf (((symbol-function 'kill-new)
+                  (lambda (text &rest _) (setq copied text))))
+         (gitlab-evil-list-copy-ids))
+       (should (equal "1\n2" copied))))))
+
 
 (ert-deftest gitlab-evil-copy-ids-child-row ()
   "A child row copies its plain ID and not its cons."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (setq-local tabulated-list-format [("ID" 6 t)])
-     (setq-local gitlab-list--row-id-function
-                 (lambda (id) (gitlab-data-id-string (cdr id))))
-     (setq-local tabulated-list-entries '((("301" . "176") ["build"])))
-     (tabulated-list-print)
-     (should (equal '("176")
-                    (gitlab-evil--ids-between (point-min) (point-max)))))))
+     (setq-local list-mode-columns [("ID" 6 t)])
+     (list-mode-init)
+     (list-mode-set-rows
+      (list (gitlab-evil-test-row-create :key (cons "301" "176"))))
+     (goto-char (point-min))
+     (should (equal "176"
+                    (gitlab-list--row-id (list-mode-row-at-point)))))))
+
 
 (defun gitlab-evil-test--binding (mode key &optional visual)
   "Return the command that MODE binds to KEY with evil.
@@ -72,17 +93,17 @@ VISUAL reads the binding in visual state instead of normal state."
     (if visual (evil-visual-char) (evil-normal-state))
     (key-binding (kbd key))))
 
-(ert-deftest gitlab-evil-list-keys-remap ()
-  "The list bindings reach the GitLab commands through a remap."
+(ert-deftest gitlab-evil-list-keys ()
+  "The list bindings reach the commands of the list layer."
   (gitlab-test-with-environment
    (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "RET")
                #'gitlab-list-open))
    (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "o")
                #'gitlab-open-other-window))
    (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "S")
-               #'gitlab-list-sort))
+               #'list-mode-sort))
    (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "TAB")
-               #'gitlab-list-toggle-expansion))
+               #'list-mode-toggle-row))
    (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "gr")
                #'revert-buffer))
    (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "r")
@@ -161,8 +182,9 @@ lambda of no argument because evil calls a fold action with none."
   (gitlab-test-with-environment
    (keymap-set evil-normal-state-map "C-c C-r" #'evil-ret)
    (unwind-protect
-       (should (eq (gitlab-evil-test--binding #'gitlab-list-mode "C-c C-r")
-                   #'gitlab-list-open))
+       (should (eq (gitlab-evil-test--binding #'gitlab-merge-request-mode
+                                             "C-c C-r")
+                   #'gitlab-open-at-point))
      (keymap-unset evil-normal-state-map "C-c C-r"))))
 
 (ert-deftest gitlab-evil-remap-stays-local ()
@@ -288,18 +310,14 @@ The test drives the hooks that Emacs runs, because
 
 (ert-deftest gitlab-evil-list-copy-ids-linewise-selection ()
   "A linewise selection copies its last row too.
-The display layer reads the selection end, so the row that begins at
-`region-end' counts as selected."
+The library reads the rows of a region, and its far end joins, so
+the row that begins at `region-end' counts as selected."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-list-mode)
-     (should (eq gitlab--selection-end-function
-                 #'gitlab-evil--selection-end))
-     (setq-local tabulated-list-format [("ID" 6 t)])
-     (setq-local tabulated-list-entries '(("1" ["one"])
-                                          ("2" ["two"])
-                                          ("3" ["three"])))
-     (tabulated-list-print)
+     (setq-local list-mode-columns [("ID" 6 t)])
+     (list-mode-init)
+     (list-mode-set-rows (gitlab-evil-test--rows '("1" "2" "3")))
      (evil-local-mode 1)
      (evil-normal-state)
      (goto-char (point-min))
@@ -313,19 +331,25 @@ The display layer reads the selection end, so the row that begins at
          (gitlab-evil-list-copy-ids))
        (should (equal "1\n2\n3" copied))))))
 
+
 (ert-deftest gitlab-evil-selection-end-install ()
-  "The mode hook installs the selection end of a display buffer alone.
-A buffer that holds no GitLab object keeps the plain region end."
+  "The mode hook installs the selection end of a line-based buffer.
+A list buffer needs none: it reads its rows through
+`list-mode-region-rows', which takes the far end of the region into
+account on its own."
   (gitlab-test-with-environment
-   (dolist (mode '(gitlab-list-mode gitlab-merge-request-mode
-                                   gitlab-job-log-mode))
+   (dolist (mode '(gitlab-merge-request-mode gitlab-job-log-mode))
      (with-temp-buffer
        (funcall mode)
        (should (eq gitlab--selection-end-function
                    #'gitlab-evil--selection-end))))
    (with-temp-buffer
+     (gitlab-list-mode)
+     (should-not gitlab--selection-end-function))
+   (with-temp-buffer
      (fundamental-mode)
      (should-not gitlab--selection-end-function))))
+
 
 (provide 'gitlab-evil-tests)
 
