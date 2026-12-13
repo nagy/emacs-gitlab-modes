@@ -129,10 +129,11 @@
          (set-buffer-modified-p nil))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-merge-request-approve-command-elsewhere ()
-  "The approve command needs a merge request at point."
+(ert-deftest gitlab-merge-request-write-commands-need-a-target ()
+  "The write commands need a merge request at point."
   (with-temp-buffer
-    (should-error (gitlab-approve-merge-request) :type 'user-error)))
+    (should-error (gitlab-approve-merge-request) :type 'user-error)
+    (should-error (gitlab-merge-merge-request) :type 'user-error)))
 
 (ert-deftest gitlab-merge-request-approve-from-url ()
   "A web URL at point names the merge request, and the write confirms."
@@ -304,11 +305,6 @@
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
        (kill-buffer buffer)))))
-
-(ert-deftest gitlab-merge-request-merge-command-elsewhere ()
-  "The merge command needs a merge request at point."
-  (with-temp-buffer
-    (should-error (gitlab-merge-merge-request) :type 'user-error)))
 
 (ert-deftest gitlab-merge-request-detail-render ()
   "The detail buffer shows fields and nested objects."
@@ -686,35 +682,22 @@ request of another project opens the list of that project."
                   (not (null tabulated-list-entries)))))
     buffer))
 
-(ert-deftest gitlab-merge-request-detail-next-sibling ()
-  "The next sibling of a merge request is the next row of its list."
+(ert-deftest gitlab-merge-request-detail-sibling ()
+  "A sibling walk of a merge request opens the neighbour row of its list."
   (gitlab-test-with-environment
-   (let ((list (gitlab-merge-request-tests--list-buffer))
-         (detail (gitlab-merge-request-tests--detail-buffer "12"))
-         opened)
-     (unwind-protect
-         (with-current-buffer detail
-           (cl-letf (((symbol-function 'gitlab-display-merge-request)
-                      (lambda (iid) (setq opened iid))))
-             (call-interactively #'gitlab-next-sibling))
-           (should (equal "13" opened)))
-       (kill-buffer detail)
-       (kill-buffer list)))))
-
-(ert-deftest gitlab-merge-request-detail-previous-sibling ()
-  "The previous sibling of a merge request is the earlier row."
-  (gitlab-test-with-environment
-   (let ((list (gitlab-merge-request-tests--list-buffer))
-         (detail (gitlab-merge-request-tests--detail-buffer "13"))
-         opened)
-     (unwind-protect
-         (with-current-buffer detail
-           (cl-letf (((symbol-function 'gitlab-display-merge-request)
-                      (lambda (iid) (setq opened iid))))
-             (call-interactively #'gitlab-previous-sibling))
-           (should (equal "12" opened)))
-       (kill-buffer detail)
-       (kill-buffer list)))))
+   (dolist (case '((gitlab-next-sibling "12" "13")
+                   (gitlab-previous-sibling "13" "12")))
+     (let ((list (gitlab-merge-request-tests--list-buffer))
+           (detail (gitlab-merge-request-tests--detail-buffer (nth 1 case)))
+           opened)
+       (unwind-protect
+           (with-current-buffer detail
+             (cl-letf (((symbol-function 'gitlab-display-merge-request)
+                        (lambda (iid) (setq opened iid))))
+               (call-interactively (car case)))
+             (should (equal (nth 2 case) opened)))
+         (kill-buffer detail)
+         (kill-buffer list))))))
 
 (ert-deftest gitlab-merge-request-detail-sibling-needs-list ()
   "A merge request detail without its list signals a `user-error'."

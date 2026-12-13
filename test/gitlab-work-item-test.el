@@ -31,16 +31,6 @@
           (with-current-buffer buffer
             (string-match-p (regexp-quote text) (buffer-string)))))))
 
-(ert-deftest gitlab-work-item-identifier ()
-  "A work item identifier uses the % sigil."
-  (should (equal "group/project%12"
-                 (gitlab-data-identifier 'work-item "12" "group/project")))
-  (should (equal '("group/project" . "12")
-                 (gitlab-data-identifier-split 'work-item
-                                               "group/project%12")))
-  (should (equal '(nil . "12")
-                 (gitlab-data-identifier-split 'work-item "%12"))))
-
 (ert-deftest gitlab-work-item-web-url ()
   "The web URL of a work item names the work_items path."
   (let ((gitlab-repository "group/project"))

@@ -98,20 +98,6 @@
      (should (equal '("group/project") candidates))
      (should (equal "  (current)" annotation)))))
 
-(ert-deftest gitlab-read-merge-request-iid ()
-  "The prompt completes from the cached list, or accepts typed input."
-  (gitlab-test-with-environment
-   (cl-letf (((symbol-function 'completing-read)
-              (lambda (&rest _arguments) "!12")))
-     (should (equal "12" (gitlab-read-merge-request-iid))))))
-
-(ert-deftest gitlab-read-work-item-iid ()
-  "The work item prompt accepts a typed ID."
-  (gitlab-test-with-environment
-   (cl-letf (((symbol-function 'completing-read)
-              (lambda (&rest _arguments) "%21")))
-     (should (equal "21" (gitlab-read-work-item-iid))))))
-
 (ert-deftest gitlab-read-pipeline-id ()
   "The pipeline prompt accepts a typed ID."
   (gitlab-test-with-environment

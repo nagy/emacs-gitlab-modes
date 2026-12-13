@@ -32,61 +32,35 @@ group collection."
   (setq-local gitlab--context context)
   (setq-local gitlab--scope scope))
 
-(ert-deftest gitlab-buffer-url-project-merge-request-list ()
-  "A project merge request list answers its project page."
+(ert-deftest gitlab-buffer-url-list ()
+  "A list buffer answers the collection page of its project or group."
   (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-buffer-url-test--list #'gitlab-merge-request-list-mode
-                                   "group/project")
-     (should (equal (gitlab-buffer-url--provider)
-                    "https://gitlab.com/group/project/-/merge_requests")))))
-
-(ert-deftest gitlab-buffer-url-group-merge-request-list ()
-  "A group merge request list answers the group page, not a search."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-buffer-url-test--list #'gitlab-merge-request-list-mode
-                                   "group/sub" 'group)
-     (should (equal (gitlab-buffer-url--provider)
-                    "https://gitlab.com/groups/group/sub/-/merge_requests")))))
-
-(ert-deftest gitlab-buffer-url-group-merge-request-list-other-host ()
-  "A group list of another instance names that instance."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-buffer-url-test--list #'gitlab-merge-request-list-mode
-                                   "group/sub@gitlab.example.com" 'group)
-     (should (equal (gitlab-buffer-url--provider)
-                    (concat "https://gitlab.example.com/groups/group/sub"
-                            "/-/merge_requests"))))))
-
-(ert-deftest gitlab-buffer-url-project-merge-request-list-other-host ()
-  "A project list of another instance names that instance."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-buffer-url-test--list #'gitlab-merge-request-list-mode
-                                   "group/project@gitlab.example.com")
-     (should (equal (gitlab-buffer-url--provider)
-                    (concat "https://gitlab.example.com/group/project"
-                            "/-/merge_requests"))))))
-
-(ert-deftest gitlab-buffer-url-pipeline-list ()
-  "A pipeline list answers the pipeline page of its project."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-buffer-url-test--list #'gitlab-pipeline-list-mode "group/project")
-     (should (equal (gitlab-buffer-url--provider)
-                    "https://gitlab.com/group/project/-/pipelines")))))
-
-(ert-deftest gitlab-buffer-url-group-work-item-list ()
-  "A group work item list answers the group page."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-buffer-url-test--list #'gitlab-work-item-list-mode
-                                   "group/sub" 'group)
-     (should (equal (gitlab-buffer-url--provider)
-                    (concat "https://gitlab.com/groups/group/sub"
-                            "/-/work_items"))))))
+   (dolist (case (list (list #'gitlab-merge-request-list-mode nil
+                             "group/project"
+                             (concat "https://gitlab.com/group/project"
+                                     "/-/merge_requests"))
+                       (list #'gitlab-merge-request-list-mode 'group
+                             "group/sub"
+                             (concat "https://gitlab.com/groups/group/sub"
+                                     "/-/merge_requests"))
+                       (list #'gitlab-merge-request-list-mode 'group
+                             "group/sub@gitlab.example.com"
+                             (concat "https://gitlab.example.com"
+                                     "/groups/group/sub/-/merge_requests"))
+                       (list #'gitlab-merge-request-list-mode nil
+                             "group/project@gitlab.example.com"
+                             (concat "https://gitlab.example.com"
+                                     "/group/project/-/merge_requests"))
+                       (list #'gitlab-pipeline-list-mode nil
+                             "group/project"
+                             "https://gitlab.com/group/project/-/pipelines")
+                       (list #'gitlab-work-item-list-mode 'group
+                             "group/sub"
+                             (concat "https://gitlab.com/groups/group/sub"
+                                     "/-/work_items"))))
+     (with-temp-buffer
+       (gitlab-buffer-url-test--list (nth 0 case) (nth 2 case) (nth 1 case))
+       (should (equal (gitlab-buffer-url--provider) (nth 3 case)))))))
 
 (ert-deftest gitlab-buffer-url-detail-web-url ()
   "A detail buffer prefers the web_url of its answer."

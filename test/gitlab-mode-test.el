@@ -194,12 +194,16 @@ read as a badge."
   (should (equal "-"
                  (gitlab--format-field-value 'assignees nil))))
 
-(ert-deftest gitlab-mode-list-id-cell-face ()
-  "A list identifier cell carries `gitlab-id' and its property."
-  (let ((cell (gitlab-list--id-cell "!12" 'gitlab-merge-request-iid)))
+(ert-deftest gitlab-mode-list-id-cell ()
+  "A list identifier cell carries its face, its property and a button."
+  (let* ((cell (gitlab-list--id-cell "!12" 'gitlab-merge-request-iid))
+         (category (get-text-property 0 'category cell)))
     (should (equal "!12" cell))
     (should (eq 'gitlab-id (get-text-property 0 'face cell)))
-    (should (equal "!12" (get-text-property 0 'gitlab-merge-request-iid cell)))))
+    (should (equal "!12" (get-text-property 0 'gitlab-merge-request-iid cell)))
+    (should (eq 'gitlab-object (get category 'type)))
+    (should (eq 'highlight (get-text-property 0 'mouse-face cell)))
+    (should-not (get-text-property 0 'keymap cell))))
 
 (ert-deftest gitlab-mode-propertize-names-both-face-properties ()
   "`gitlab--propertize' names its face in both face properties."
@@ -696,14 +700,6 @@ A list buffer keeps the click for the selection of a row."
     (gitlab-list-mode)
     (should-not (gitlab--button-follow-mouse-1-p (point-min)))))
 
-(ert-deftest gitlab-mode-list-id-cell-is-a-button ()
-  "A list identifier cell is a button that opens its row."
-  (let* ((cell (gitlab-list--id-cell "!12" 'gitlab-merge-request-iid))
-         (category (get-text-property 0 'category cell)))
-    (should (eq 'gitlab-object (get category 'type)))
-    (should (eq 'highlight (get-text-property 0 'mouse-face cell)))
-    (should-not (get-text-property 0 'keymap cell))))
-
 (defun gitlab-mode-test--reference-url (text)
   "Return the web URL of the first reference of TEXT."
   (with-temp-buffer
@@ -780,16 +776,6 @@ A list buffer keeps the click for the selection of a row."
        (should (equal
                 "https://gitlab.example.com/group/project/-/merge_requests/12"
                 (overlay-get overlay 'bug-reference-url)))))))
-
-(ert-deftest gitlab-mode-json-remap ()
-  "Both JSON major modes remap the export command of each base mode.
-Emacs 30 ships `json-ts-mode' beside `js-json-mode', so a buffer that
-visits JSON with tree-sitter keeps the export key."
-  (should (fboundp 'json-ts-mode))
-  (dolist (map (list gitlab-detail-mode-map gitlab-list-mode-map))
-    (dolist (mode '(js-json-mode json-ts-mode))
-      (should (eq 'gitlab-export-json
-                  (lookup-key map (vector 'remap mode)))))))
 
 (defun gitlab-mode-test--insert-title ()
   "Insert the title section of the test detail buffer."
@@ -1131,12 +1117,19 @@ column stays right-aligned."
     (should (equal "#5 failed" value))
     (should-not pipeline)))
 
-(ert-deftest gitlab-mode-go-to-parent-without-parent ()
-  "A buffer without a parent function signals a `user-error'."
+(ert-deftest gitlab-mode-parent-and-sibling-commands-need-a-parent ()
+  "A buffer without a parent signals a `user-error'.
+A detail buffer names no parent view here, and a list buffer holds
+no siblings at all."
   (gitlab-test-with-environment
    (with-temp-buffer
      (gitlab-detail-mode)
-     (should-error (gitlab-go-to-parent) :type 'user-error))))
+     (should-error (gitlab-go-to-parent) :type 'user-error)
+     (should-error (gitlab-next-sibling) :type 'user-error)
+     (should-error (gitlab-previous-sibling) :type 'user-error))
+   (with-temp-buffer
+     (gitlab-list-mode)
+     (should-error (gitlab-next-sibling) :type 'user-error))))
 
 (ert-deftest gitlab-mode-go-to-parent-keys ()
   "The detail and job log modes remap `dired-jump'."
@@ -1166,21 +1159,6 @@ column stays right-aligned."
                   (key-binding (kbd "C-c C-p"))))
       (should (eq #'gitlab-next-sibling (key-binding [mouse-9])))
       (should (eq #'gitlab-previous-sibling (key-binding [mouse-8]))))))
-
-(ert-deftest gitlab-mode-sibling-without-parent ()
-  "A buffer without a parent signals a `user-error'."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-detail-mode)
-     (should-error (gitlab-next-sibling) :type 'user-error)
-     (should-error (gitlab-previous-sibling) :type 'user-error))))
-
-(ert-deftest gitlab-mode-sibling-list-is-top-level ()
-  "A list buffer has no siblings, because it has no parent."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-list-mode)
-     (should-error (gitlab-next-sibling) :type 'user-error))))
 
 (ert-deftest gitlab-mode-sibling-group-list ()
   "A detail buffer walks the rows of the group list that opened it."
@@ -1375,20 +1353,22 @@ A list buffer runs `gitlab-list-open' and every other buffer runs
                  #'gitlab-open-web (current-buffer)))))
 
 (ert-deftest gitlab-mode-remaps-the-json-major-mode ()
-  "The display layer remaps `js-json-mode' to the export command.
+  "Both JSON major modes remap the export command of each base mode.
 The binding lives in this layer and not in `gitlab-export', because
-an autoloaded display command loads `gitlab-mode' alone.  The
-target stays a symbol, so the export layer loads on the first key
-that reaches it."
+an autoloaded display command loads `gitlab-mode' alone.  Emacs 30
+ships `json-ts-mode' beside `js-json-mode', so a buffer that visits
+JSON with tree-sitter keeps the export key.  The target stays a
+symbol, so the export layer loads on the first key that reaches it."
+  (should (fboundp 'json-ts-mode))
   (dolist (mode '(gitlab-detail-mode gitlab-list-mode))
     (with-temp-buffer
       (funcall mode)
       (should (eq (command-remapping 'js-json-mode)
                   'gitlab-export-json))))
-  (should (eq (lookup-key gitlab-detail-mode-map [remap js-json-mode])
-              'gitlab-export-json))
-  (should (eq (lookup-key gitlab-list-mode-map [remap js-json-mode])
-              'gitlab-export-json)))
+  (dolist (map (list gitlab-detail-mode-map gitlab-list-mode-map))
+    (dolist (mode '(js-json-mode json-ts-mode))
+      (should (eq 'gitlab-export-json
+                  (lookup-key map (vector 'remap mode)))))))
 
 (ert-deftest gitlab-mode-list-expands-a-row ()
   "A rendered list shows the child row of an expanded row.

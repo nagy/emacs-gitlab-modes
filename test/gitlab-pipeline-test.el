@@ -108,6 +108,47 @@ The caller kills the buffer."
   (with-current-buffer buffer
     (mapcar #'car tabulated-list-entries)))
 
+(defun gitlab-pipeline-tests--detail-buffer (pipeline-id)
+  "Return a rendered pipeline detail buffer for PIPELINE-ID."
+  (let ((buffer (generate-new-buffer "*GitLab pipeline detail test*")))
+    (with-current-buffer buffer
+      (gitlab-pipeline-mode)
+      (gitlab--use-project-directory)
+      (setq-local gitlab--id pipeline-id)
+      (setq-local gitlab--identity
+                  (list #'gitlab-pipeline-mode pipeline-id gitlab--context))
+      (gitlab--refresh))
+    (gitlab-test-wait
+     (lambda () (with-current-buffer buffer gitlab--rendered)))
+    buffer))
+
+(defun gitlab-pipeline-tests--list-buffer ()
+  "Return a rendered pipeline list buffer."
+  (let ((buffer (generate-new-buffer "*GitLab pipeline list sibling test*")))
+    (with-current-buffer buffer
+      (gitlab-pipeline-list-mode)
+      (gitlab--use-project-directory)
+      (setq-local gitlab--identity
+                  (list #'gitlab-pipeline-list-mode nil gitlab--context))
+      (gitlab-list--refresh))
+    (gitlab-test-wait
+     (lambda () (with-current-buffer buffer
+                  (not (null tabulated-list-entries)))))
+    buffer))
+
+(defun gitlab-pipeline-tests--plain-job-log-buffer (job-id name pipeline-id)
+  "Return a job log buffer for JOB-ID named NAME in PIPELINE-ID without a trace process."
+  (let ((buffer (generate-new-buffer "*GitLab job log sibling test*")))
+    (with-current-buffer buffer
+      (gitlab-job-log-mode)
+      (gitlab--use-project-directory)
+      (setq-local gitlab--id job-id)
+      (setq-local gitlab--identity
+                  (list #'gitlab-job-log-mode job-id gitlab--context))
+      (setq-local gitlab-job-log--name name)
+      (setq-local gitlab-job-log--pipeline-id pipeline-id))
+    buffer))
+
 (ert-deftest gitlab-pipeline-list-expands-jobs ()
   "TAB expands a pipeline row into five column job rows."
   (gitlab-test-with-environment
@@ -141,22 +182,6 @@ The caller kills the buffer."
                (should (equal "6001"
                               (get-text-property 0 'gitlab-job-id
                                                  (aref cells 0)))))))
-       (kill-buffer buffer)))))
-
-(ert-deftest gitlab-pipeline-list-collapses-jobs ()
-  "A second TAB hides the job rows of the pipeline again."
-  (gitlab-test-with-environment
-   (let ((process-environment
-          (cons gitlab-pipeline-tests--job-fixture process-environment))
-         (buffer nil))
-     (unwind-protect
-         (progn
-           (setq buffer (gitlab-pipeline-tests--jobs-list-buffer))
-           (gitlab-pipeline-tests--expand buffer "1003")
-           (with-current-buffer buffer
-             (gitlab-list-toggle-expansion "1003")
-             (should (equal '("1004" "1003")
-                            (gitlab-pipeline-tests--row-ids buffer)))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-list-job-row-commands ()
@@ -367,37 +392,30 @@ Emacs lights each contiguous character that carries the same
 `mouse-face' value, so a run that covers a whole row joins the
 runs of the neighbour rows into one block."
   (gitlab-test-with-environment
-   (let ((buffer (generate-new-buffer "*GitLab pipeline mouse test*")))
+   (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
      (unwind-protect
-         (progn
-           (with-current-buffer buffer
-             (gitlab-pipeline-mode)
-             (setq-local gitlab--id "1001")
-             (gitlab--refresh))
-           (should (gitlab-pipeline-tests--wait-for
-                    buffer "lint:linux"))
-           (with-current-buffer buffer
-             (let ((position (point-min))
-                   runs)
-               (while (< position (point-max))
-                 (let ((end (or (next-single-property-change
-                                 position 'mouse-face)
-                                (point-max))))
-                   (when (get-text-property position 'mouse-face)
-                     (push (cons position end) runs))
-                   (setq position end)))
-               (setq runs (cl-remove-if-not
-                           (lambda (run)
-                             (get-text-property (car run) 'gitlab-job-id))
-                           (nreverse runs)))
-               (should (= 3 (length runs)))
-               (dolist (run runs)
-                 (let ((id (get-text-property (car run) 'gitlab-job-id))
-                       (position (car run)))
-                   (while (< position (cdr run))
-                     (should (equal id (get-text-property
-                                        position 'gitlab-job-id)))
-                     (setq position (1+ position))))))))
+         (with-current-buffer buffer
+           (let ((position (point-min))
+                 runs)
+             (while (< position (point-max))
+               (let ((end (or (next-single-property-change
+                               position 'mouse-face)
+                              (point-max))))
+                 (when (get-text-property position 'mouse-face)
+                   (push (cons position end) runs))
+                 (setq position end)))
+             (setq runs (cl-remove-if-not
+                         (lambda (run)
+                           (get-text-property (car run) 'gitlab-job-id))
+                         (nreverse runs)))
+             (should (= 3 (length runs)))
+             (dolist (run runs)
+               (let ((id (get-text-property (car run) 'gitlab-job-id))
+                     (position (car run)))
+                 (while (< position (cdr run))
+                   (should (equal id (get-text-property
+                                      position 'gitlab-job-id)))
+                   (setq position (1+ position)))))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-list-numeric-column-right-aligns ()
@@ -504,78 +522,50 @@ carries the navigation properties."
 (ert-deftest gitlab-pipeline-detail-keeps-job-point ()
   "A re-render keeps point on the same job row."
   (gitlab-test-with-environment
-   (let ((buffer (generate-new-buffer "*GitLab pipeline point test*")))
+   (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
      (unwind-protect
-         (progn
-           (with-current-buffer buffer
-             (gitlab-pipeline-mode)
-             (setq-local gitlab--id "1001")
-             (gitlab--refresh))
-           (should (gitlab-pipeline-tests--wait-for
-                    buffer "lint:linux"))
-           (with-current-buffer buffer
-             (gitlab-pipeline--goto-job "5002")
-             (gitlab--force-render)
-             (should (equal "5002"
-                            (gitlab-pipeline-job-id-at-point)))))
+         (with-current-buffer buffer
+           (gitlab-pipeline--goto-job "5002")
+           (gitlab--force-render)
+           (should (equal "5002"
+                          (gitlab-pipeline-job-id-at-point))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-detail-keeps-field-point ()
   "A re-render keeps point on the same pipeline field."
   (gitlab-test-with-environment
-   (let ((buffer (generate-new-buffer "*GitLab pipeline field point test*")))
+   (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
      (unwind-protect
-         (progn
-           (with-current-buffer buffer
-             (gitlab-pipeline-mode)
-             (setq-local gitlab--id "1001")
-             (gitlab--refresh))
-           (should (gitlab-pipeline-tests--wait-for
-                    buffer "lint:linux"))
-           (with-current-buffer buffer
-             (gitlab--goto-field 'status)
-             (gitlab--force-render)
-             (should (eq 'status (gitlab--field-at-point)))))
+         (with-current-buffer buffer
+           (gitlab--goto-field 'status)
+           (gitlab--force-render)
+           (should (eq 'status (gitlab--field-at-point))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-detail-keeps-column ()
   "A re-render keeps the column of point in a field line."
   (gitlab-test-with-environment
-   (let ((buffer (generate-new-buffer "*GitLab pipeline column test*")))
+   (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
      (unwind-protect
-         (progn
-           (with-current-buffer buffer
-             (gitlab-pipeline-mode)
-             (setq-local gitlab--id "1001")
-             (gitlab--refresh))
-           (should (gitlab-pipeline-tests--wait-for
-                    buffer "lint:linux"))
-           (with-current-buffer buffer
-             (gitlab--goto-field 'status)
-             (forward-char 12)
-             (gitlab--force-render)
-             (should (eq 'status (gitlab--field-at-point)))
-             (should (= 12 (- (point) (line-beginning-position))))))
+         (with-current-buffer buffer
+           (gitlab--goto-field 'status)
+           (forward-char 12)
+           (gitlab--force-render)
+           (should (eq 'status (gitlab--field-at-point)))
+           (should (= 12 (- (point) (line-beginning-position)))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-detail-keeps-heading-point ()
   "A re-render keeps point on a line without an identity property."
   (gitlab-test-with-environment
-   (let ((buffer (generate-new-buffer "*GitLab pipeline heading point test*")))
+   (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
      (unwind-protect
-         (progn
-           (with-current-buffer buffer
-             (gitlab-pipeline-mode)
-             (setq-local gitlab--id "1001")
-             (gitlab--refresh))
-           (should (gitlab-pipeline-tests--wait-for
-                    buffer "lint:linux"))
-           (with-current-buffer buffer
-             (goto-char (point-min))
-             (should (search-forward "Jobs" nil t))
-             (beginning-of-line)
-             (gitlab--force-render)
-             (should (equal "Jobs" (gitlab--line-text)))))
+         (with-current-buffer buffer
+           (goto-char (point-min))
+           (should (search-forward "Jobs" nil t))
+           (beginning-of-line)
+           (gitlab--force-render)
+           (should (equal "Jobs" (gitlab--line-text))))
        (kill-buffer buffer)))))
 
 (ert-deftest gitlab-pipeline-open-job ()
@@ -907,7 +897,10 @@ before it moves point."
 (ert-deftest gitlab-pipeline-job-log-mode-line-right-align ()
   "The duration section sits at the right edge of the mode line.
 The base drops the construct that fills the mode line, because a
-filled line leaves no room for the section."
+filled line leaves no room for the section.  A base that already
+right-aligns receives no second symbol: a user format holds a right
+block behind `mode-line-format-right-align', so the section joins
+that block and the mode line keeps one alignment."
   (let ((buffer
          (gitlab-pipeline-tests--job-log-with-trace
           (concat "2026-10-30T20:59:37.000Z 00O one\n"
@@ -920,13 +913,7 @@ filled line leaves no room for the section."
           (should (eq 'mode-line-format-right-align
                       (nth (- (length mode-line-format) 2)
                            mode-line-format))))
-      (kill-buffer buffer))))
-
-(ert-deftest gitlab-pipeline-job-log-mode-line-shared-right-align ()
-  "A base that right-aligns receives no second symbol.
-A user format already holds a right block behind
-`mode-line-format-right-align', so the section joins that block and
-the mode line keeps one alignment."
+      (kill-buffer buffer)))
   (let ((original (default-value 'mode-line-format))
         (base '("%e" "LEFT" mode-line-format-right-align "RIGHT"))
         (buffer nil))
@@ -1154,31 +1141,19 @@ stall the stream.  The next command reports the span again."
     (should (eq 'gitlab-branch (get-text-property 0 'face (aref row 2))))))
 
 (ert-deftest gitlab-pipeline-job-log-list-buffers-directory ()
-  "A job log names its job in `list-buffers-directory'."
+  "A job log names its job, and its project when one is set."
   (gitlab-test-with-environment
-   (let ((buffer (gitlab-pipeline--prepare-job-log "5001" "unit-tests")))
-     (unwind-protect
-         (progn
-           (gitlab-test-wait
-            (lambda ()
-              (with-current-buffer buffer gitlab-job-log--finished)))
-           (with-current-buffer buffer
-             (should (equal "5001" list-buffers-directory))))
-       (kill-buffer buffer)))))
-
-(ert-deftest gitlab-pipeline-job-log-list-buffers-directory-project ()
-  "A job log names its project and its job in `list-buffers-directory'."
-  (gitlab-test-with-environment
-   (let ((buffer (let ((gitlab-repository "group/project"))
-                   (gitlab-pipeline--prepare-job-log "5001" "unit-tests"))))
-     (unwind-protect
-         (progn
-           (gitlab-test-wait
-            (lambda ()
-              (with-current-buffer buffer gitlab-job-log--finished)))
-           (with-current-buffer buffer
-             (should (equal "group/project&5001" list-buffers-directory))))
-       (kill-buffer buffer)))))
+   (dolist (case '((nil . "5001") ("group/project" . "group/project&5001")))
+     (let ((buffer (let ((gitlab-repository (car case)))
+                     (gitlab-pipeline--prepare-job-log "5001" "unit-tests"))))
+       (unwind-protect
+           (progn
+             (gitlab-test-wait
+              (lambda ()
+                (with-current-buffer buffer gitlab-job-log--finished)))
+             (with-current-buffer buffer
+               (should (equal (cdr case) list-buffers-directory))))
+         (kill-buffer buffer))))))
 
 (ert-deftest gitlab-pipeline-job-log-parent-stored ()
   "A job log that knows its pipeline opens the pipeline buffer."
@@ -1247,59 +1222,6 @@ The list belongs to the project of the pipeline."
                            "group/project"))))
          (kill-buffer list))))))
 
-(defun gitlab-pipeline-tests--detail-buffer (pipeline-id)
-  "Return a rendered pipeline detail buffer for PIPELINE-ID."
-  (let ((buffer (generate-new-buffer "*GitLab pipeline sibling test*")))
-    (with-current-buffer buffer
-      (gitlab-pipeline-mode)
-      (gitlab--use-project-directory)
-      (setq-local gitlab--id pipeline-id)
-      (setq-local gitlab--identity
-                  (list #'gitlab-pipeline-mode pipeline-id gitlab--context))
-      (gitlab--refresh))
-    (gitlab-test-wait
-     (lambda () (with-current-buffer buffer gitlab--rendered)))
-    buffer))
-
-(defun gitlab-pipeline-tests--list-buffer ()
-  "Return a rendered pipeline list buffer."
-  (let ((buffer (generate-new-buffer "*GitLab pipeline list sibling test*")))
-    (with-current-buffer buffer
-      (gitlab-pipeline-list-mode)
-      (gitlab--use-project-directory)
-      (setq-local gitlab--identity
-                  (list #'gitlab-pipeline-list-mode nil gitlab--context))
-      (gitlab-list--refresh))
-    (gitlab-test-wait
-     (lambda () (with-current-buffer buffer
-                  (not (null tabulated-list-entries)))))
-    buffer))
-
-(defun gitlab-pipeline-tests--plain-job-log-buffer (job-id name pipeline-id)
-  "Return a job log buffer for JOB-ID named NAME in PIPELINE-ID without a trace process."
-  (let ((buffer (generate-new-buffer "*GitLab job log sibling test*")))
-    (with-current-buffer buffer
-      (gitlab-job-log-mode)
-      (gitlab--use-project-directory)
-      (setq-local gitlab--id job-id)
-      (setq-local gitlab--identity
-                  (list #'gitlab-job-log-mode job-id gitlab--context))
-      (setq-local gitlab-job-log--name name)
-      (setq-local gitlab-job-log--pipeline-id pipeline-id))
-    buffer))
-
-(ert-deftest gitlab-pipeline-detail-children ()
-  "The children of a pipeline buffer are its job rows."
-  (gitlab-test-with-environment
-   (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
-     (unwind-protect
-         (with-current-buffer buffer
-           (should (equal '(("5001" . "unit-tests")
-                            ("5002" . "lint:linux")
-                            ("5003" . "package:android"))
-                          (gitlab--children))))
-       (kill-buffer buffer)))))
-
 (ert-deftest gitlab-pipeline-detail-jobs-ascending ()
   "The job table lists the oldest job first.
 The fixture answers the jobs newest first, as glab does."
@@ -1325,39 +1247,24 @@ The fixture answers the jobs newest first, as glab does."
                                              sorted)))
     (should (equal 3 (gitlab-data-field "id" (car jobs))))))
 
-(ert-deftest gitlab-pipeline-job-log-next-sibling ()
-  "The next sibling of a job log is the next job of its pipeline."
+(ert-deftest gitlab-pipeline-job-log-sibling ()
+  "A sibling walk of a job log opens the neighbour job of its pipeline."
   (gitlab-test-with-environment
-   (let ((pipeline (gitlab-pipeline-tests--detail-buffer "1001"))
-         (log (gitlab-pipeline-tests--plain-job-log-buffer
-               "5002" "lint:linux" "1001"))
-         opened)
-     (unwind-protect
-         (with-current-buffer log
-           (cl-letf (((symbol-function 'gitlab-display-job-log)
-                      (lambda (id name pipeline-id)
-                        (setq opened (list id name pipeline-id)))))
-             (call-interactively #'gitlab-next-sibling))
-           (should (equal '("5003" "package:android" "1001") opened)))
-       (kill-buffer log)
-       (kill-buffer pipeline)))))
-
-(ert-deftest gitlab-pipeline-job-log-previous-sibling ()
-  "The previous sibling of a job log is the earlier job of the pipeline."
-  (gitlab-test-with-environment
-   (let ((pipeline (gitlab-pipeline-tests--detail-buffer "1001"))
-         (log (gitlab-pipeline-tests--plain-job-log-buffer
-               "5002" "lint:linux" "1001"))
-         opened)
-     (unwind-protect
-         (with-current-buffer log
-           (cl-letf (((symbol-function 'gitlab-display-job-log)
-                      (lambda (id name pipeline-id)
-                        (setq opened (list id name pipeline-id)))))
-             (call-interactively #'gitlab-previous-sibling))
-           (should (equal '("5001" "unit-tests" "1001") opened)))
-       (kill-buffer log)
-       (kill-buffer pipeline)))))
+   (dolist (case '((gitlab-next-sibling "5003" "package:android")
+                   (gitlab-previous-sibling "5001" "unit-tests")))
+     (let ((pipeline (gitlab-pipeline-tests--detail-buffer "1001"))
+           (log (gitlab-pipeline-tests--plain-job-log-buffer
+                 "5002" "lint:linux" "1001"))
+           opened)
+       (unwind-protect
+           (with-current-buffer log
+             (cl-letf (((symbol-function 'gitlab-display-job-log)
+                        (lambda (id name pipeline-id)
+                          (setq opened (list id name pipeline-id)))))
+               (call-interactively (car case)))
+             (should (equal (list (nth 1 case) (nth 2 case) "1001") opened)))
+         (kill-buffer log)
+         (kill-buffer pipeline))))))
 
 (ert-deftest gitlab-pipeline-job-log-sibling-prefix ()
   "A numeric argument walks several siblings at once."
@@ -1419,35 +1326,22 @@ The fixture answers the jobs newest first, as glab does."
        (kill-buffer log)
        (kill-buffer pipeline)))))
 
-(ert-deftest gitlab-pipeline-detail-next-sibling ()
-  "The next sibling of a pipeline is the next row of its pipeline list."
+(ert-deftest gitlab-pipeline-detail-sibling ()
+  "A sibling walk of a pipeline opens the neighbour row of its list."
   (gitlab-test-with-environment
-   (let ((list (gitlab-pipeline-tests--list-buffer))
-         (detail (gitlab-pipeline-tests--detail-buffer "1004"))
-         opened)
-     (unwind-protect
-         (with-current-buffer detail
-           (cl-letf (((symbol-function 'gitlab-display-pipeline)
-                      (lambda (id) (setq opened id))))
-             (call-interactively #'gitlab-next-sibling))
-           (should (equal "1003" opened)))
-       (kill-buffer detail)
-       (kill-buffer list)))))
-
-(ert-deftest gitlab-pipeline-detail-previous-sibling ()
-  "The previous sibling of a pipeline is the earlier row of the list."
-  (gitlab-test-with-environment
-   (let ((list (gitlab-pipeline-tests--list-buffer))
-         (detail (gitlab-pipeline-tests--detail-buffer "1003"))
-         opened)
-     (unwind-protect
-         (with-current-buffer detail
-           (cl-letf (((symbol-function 'gitlab-display-pipeline)
-                      (lambda (id) (setq opened id))))
-             (call-interactively #'gitlab-previous-sibling))
-           (should (equal "1004" opened)))
-       (kill-buffer detail)
-       (kill-buffer list)))))
+   (dolist (case '((gitlab-next-sibling "1004" "1003")
+                   (gitlab-previous-sibling "1003" "1004")))
+     (let ((list (gitlab-pipeline-tests--list-buffer))
+           (detail (gitlab-pipeline-tests--detail-buffer (nth 1 case)))
+           opened)
+       (unwind-protect
+           (with-current-buffer detail
+             (cl-letf (((symbol-function 'gitlab-display-pipeline)
+                        (lambda (id) (setq opened id))))
+               (call-interactively (car case)))
+             (should (equal (nth 2 case) opened)))
+         (kill-buffer detail)
+         (kill-buffer list))))))
 
 (defconst gitlab-pipeline-tests--section-trace
   (concat

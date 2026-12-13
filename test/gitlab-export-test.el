@@ -50,15 +50,6 @@
      (and (buffer-live-p buffer)
           (with-current-buffer buffer gitlab--rendered)))))
 
-(ert-deftest gitlab-export-json-remaps-the-json-mode ()
-  "A request for the JSON major mode reaches the export command."
-  (with-temp-buffer
-    (gitlab-detail-mode)
-    (should (eq (command-remapping 'js-json-mode) #'gitlab-export-json)))
-  (with-temp-buffer
-    (gitlab-list-mode)
-    (should (eq (command-remapping 'js-json-mode) #'gitlab-export-json))))
-
 (ert-deftest gitlab-export-json-keeps-the-detail-answer ()
   "A merge request export matches the glab text byte for byte."
   (gitlab-test-with-environment

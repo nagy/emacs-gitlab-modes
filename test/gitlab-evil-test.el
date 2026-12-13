@@ -23,44 +23,17 @@
 
 (declare-function gitlab-export-json "gitlab-export" ())
 
-(ert-deftest gitlab-evil-mode-defined ()
-  "The global mode and the three local modes exist."
-  (should (fboundp 'gitlab-evil-mode))
-  (should (fboundp 'gitlab-evil-detail-mode))
-  (should (fboundp 'gitlab-evil-list-mode))
-  (should (fboundp 'gitlab-evil-job-log-mode)))
-
-(ert-deftest gitlab-evil-local-mode-detail ()
-  "A merge request buffer adopts the detail bindings."
+(ert-deftest gitlab-evil-local-mode ()
+  "Each display mode adopts the evil bindings of its kind."
   (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-merge-request-mode)
-     (gitlab-evil--maybe-enable)
-     (should gitlab-evil-detail-mode))))
-
-(ert-deftest gitlab-evil-local-mode-work-item ()
-  "A work item buffer adopts the detail bindings."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-work-item-mode)
-     (gitlab-evil--maybe-enable)
-     (should gitlab-evil-detail-mode))))
-
-(ert-deftest gitlab-evil-local-mode-list ()
-  "A list buffer adopts the list bindings."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-merge-request-list-mode)
-     (gitlab-evil--maybe-enable)
-     (should gitlab-evil-list-mode))))
-
-(ert-deftest gitlab-evil-local-mode-job-log ()
-  "A job log buffer adopts the trace bindings."
-  (gitlab-test-with-environment
-   (with-temp-buffer
-     (gitlab-job-log-mode)
-     (gitlab-evil--maybe-enable)
-     (should gitlab-evil-job-log-mode))))
+   (dolist (case '((gitlab-merge-request-mode . gitlab-evil-detail-mode)
+                   (gitlab-work-item-mode . gitlab-evil-detail-mode)
+                   (gitlab-merge-request-list-mode . gitlab-evil-list-mode)
+                   (gitlab-job-log-mode . gitlab-evil-job-log-mode)))
+     (with-temp-buffer
+       (funcall (car case))
+       (gitlab-evil--maybe-enable)
+       (should (symbol-value (cdr case)))))))
 
 (ert-deftest gitlab-evil-copy-ids ()
   "A visual range copies the row IDs."
@@ -200,41 +173,29 @@ lambda of no argument because evil calls a fold action with none."
      (evil-normal-state)
      (should (eq (key-binding (kbd "RET")) #'evil-ret)))))
 
-(ert-deftest gitlab-evil-auto-enable-default ()
-  "The bindings install without an explicit call by default."
-  (should (default-value 'gitlab-evil-auto-enable)))
-
-(ert-deftest gitlab-evil-auto-setup-on ()
-  "The auto setup turns the global mode on when the option allows it."
+(ert-deftest gitlab-evil-auto-setup ()
+  "The auto setup follows the option, which is on by default."
+  (should (default-value 'gitlab-evil-auto-enable))
   (gitlab-test-with-environment
-   (let ((gitlab-evil-auto-enable t))
-     (unwind-protect
-         (progn
-           (gitlab-evil-auto-setup)
-           (should gitlab-evil-mode))
-       (gitlab-evil-mode -1)))))
+   (dolist (case '((t . t) (nil . nil)))
+     (let ((gitlab-evil-auto-enable (car case)))
+       (unwind-protect
+           (progn
+             (gitlab-evil-auto-setup)
+             (if (cdr case)
+                 (should gitlab-evil-mode)
+               (should-not gitlab-evil-mode)))
+         (gitlab-evil-mode -1))))))
 
-(ert-deftest gitlab-evil-auto-setup-off ()
-  "The auto setup leaves the global mode off when the option says no."
-  (gitlab-test-with-environment
-   (let ((gitlab-evil-auto-enable nil))
-     (unwind-protect
-         (progn
-           (gitlab-evil-auto-setup)
-           (should-not gitlab-evil-mode))
-       (gitlab-evil-mode -1)))))
-
-(ert-deftest gitlab-evil-auto-setup-runs-from-hook ()
-  "The load hook of evil enables the global mode."
-  (gitlab-test-with-environment
-   (let ((gitlab-evil-auto-enable t))
-     (unwind-protect
-         (progn
-           (add-hook 'evil-after-load-hook #'gitlab-evil-auto-setup)
-           (run-hooks 'evil-after-load-hook)
-           (should gitlab-evil-mode))
-       (remove-hook 'evil-after-load-hook #'gitlab-evil-auto-setup)
-       (gitlab-evil-mode -1)))))
+(ert-deftest gitlab-evil-auto-setup-on-the-load-hook ()
+  "The entry library puts the auto setup on the evil load hook.
+A user who loads the package with no evil loaded reaches the setup
+through this hook."
+  (let ((gitlab-evil-auto-enable nil))
+    (require 'gitlab-modes))
+  (unwind-protect
+      (should (memq 'gitlab-evil-auto-setup evil-after-load-hook))
+    (remove-hook 'evil-after-load-hook #'gitlab-evil-auto-setup)))
 
 (ert-deftest gitlab-evil-sibling-keys ()
   "Evil leaves the sibling keys to the major mode maps."
