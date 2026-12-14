@@ -132,6 +132,16 @@
       (gitlab-merge-request-list-async #'ignore #'ignore nil nil)
       (should-not (nth 1 request)))))
 
+(ert-deftest gitlab-data-kind-descriptors ()
+  "The data descriptor drives signs, web sections and URL paths."
+  (should (equal "!" (gitlab-data-identifier-sign 'merge-request)))
+  (should (equal "work_items" (gitlab-web--section 'work-item)))
+  (should (equal 'work-item (gitlab-data--kind-from-url-path "issues")))
+  (should (equal 'pipeline
+                 (gitlab-data--kind-from-url-path "pipelines")))
+  (should (member "merge_requests" (gitlab-data--url-paths)))
+  (should-not (gitlab-data--kind-from-url-path "unknown")))
+
 (ert-deftest gitlab-data-web-collection-url ()
   "A collection URL names the project or the group page."
   (should (equal "https://gitlab.com/group/project/-/merge_requests"

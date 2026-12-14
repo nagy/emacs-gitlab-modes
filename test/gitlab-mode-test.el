@@ -1650,6 +1650,26 @@ order swaps the parents and never a child with its parent."
     (should (equal '(pipeline "7" "group/project" buffer)
                    (gitlab--object-at-point)))))
 
+(ert-deftest gitlab-mode-kind-descriptors ()
+  "The display descriptor drives kind dispatch and kind facts."
+  (should (eq #'gitlab-merge-request-mode
+              (gitlab--kind-mode 'merge-request)))
+  (should (equal "mr" (gitlab--kind-property 'merge-request :prefix)))
+  (should (eq 'job (gitlab--kind-by-prefix "job")))
+  (should (eq 'pipeline (gitlab--kind-of-mode 'gitlab-pipeline-mode)))
+  (should-not (gitlab--kind-property 'epic :prefix)))
+
+(ert-deftest gitlab-mode-open-at-point-work-item-property ()
+  "A work item text property opens the work item through its descriptor."
+  (let (opened)
+    (with-temp-buffer
+      (insert (propertize "%21" 'gitlab-work-item-iid "group/project%21"))
+      (goto-char (point-min))
+      (cl-letf (((symbol-function 'gitlab-display-work-item)
+                 (lambda (iid) (setq opened iid))))
+        (gitlab-open-at-point))
+      (should (equal "group/project%21" opened)))))
+
 (ert-deftest gitlab-mode-copy-id-at-point ()
   "Copy-id reads the object at point."
   (let ((kill-ring nil))

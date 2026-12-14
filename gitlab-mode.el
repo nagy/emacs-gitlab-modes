@@ -118,7 +118,11 @@
 ;; log display share one preparation protocol in
 ;; `gitlab--prepare-buffer', which resolves the context, finds the
 ;; buffer, re-enters the mode, installs the directory and identity and
-;; starts the resource.
+;; starts the resource.  A display descriptor per object kind holds its
+;; text property, link prefix, detail mode, buffer namer, display
+;; command, bookmark labels, description format, completion source and
+;; list visit flag, so navigation, bookmarks, xref and Org links read
+;; one table instead of separate kind switches.
 ;;
 ;; The faces inherit a standard face, a Magit face or a Marginalia
 ;; face, so a theme that styles Magit or Marginalia styles GitLab too.
@@ -265,6 +269,102 @@
 (defvar gitlab-pipeline-list-buffer-name)
 (defvar gitlab-work-item-list-buffer-name)
 
+;;; Object kinds
+
+(defconst gitlab--kind-descriptors
+  '((merge-request
+     :property gitlab-merge-request-iid
+     :prefix "mr"
+     :mode gitlab-merge-request-mode
+     :namer gitlab-merge-request--buffer-name
+     :display gitlab-display-merge-request
+     :bookmark-label "GitLab MR"
+     :list-bookmark-label "GitLab Merge Requests"
+     :group-bookmark-label "GitLab Group Merge Requests"
+     :description "Merge request !%s"
+     :completion gitlab-merge-request-list-cached
+     :completion-field "iid"
+     :list-visit t)
+    (work-item
+     :property gitlab-work-item-iid
+     :prefix "work-item"
+     :mode gitlab-work-item-mode
+     :namer gitlab-work-item--buffer-name
+     :display gitlab-display-work-item
+     :bookmark-label "GitLab Work Item"
+     :list-bookmark-label "GitLab Work Items"
+     :group-bookmark-label "GitLab Group Work Items"
+     :description "Work item %%%s"
+     :completion gitlab-work-item-list-cached
+     :completion-field "iid"
+     :list-visit t)
+    (pipeline
+     :property gitlab-pipeline-id
+     :prefix "pipeline"
+     :mode gitlab-pipeline-mode
+     :namer gitlab-pipeline--buffer-name
+     :display gitlab-display-pipeline
+     :bookmark-label "GitLab Pipeline"
+     :list-bookmark-label "GitLab Pipelines"
+     :description "Pipeline #%s"
+     :completion gitlab-pipeline-list-cached
+     :completion-field "id"
+     :list-visit t)
+    (job
+     :property gitlab-job-id
+     :name-property gitlab-job-name
+     :prefix "job"
+     :mode gitlab-job-log-mode
+     :namer gitlab-pipeline--job-log-buffer-name
+     :display gitlab--display-job
+     :property-display gitlab-display-job-log
+     :bookmark-label "GitLab Job"
+     :description "Job %s"
+     :start gitlab-job-log--start
+     :cleanup gitlab-job-log--kill))
+  "Display descriptor of each GitLab object kind.
+The table names the text property, identifier prefix, detail mode,
+buffer namer, display command, bookmark labels, description format,
+completion source and list visit behavior of a kind.  A job also
+names its job-row name property, its property display command and
+its streaming start and cleanup functions.")
+
+(defun gitlab--display-job (job-id &optional repository)
+  "Display the job log of JOB-ID in REPOSITORY."
+  (gitlab-display-job-log job-id nil nil repository))
+
+(defun gitlab--kind-property (kind property &optional default)
+  "Return a field of KIND named PROPERTY, or DEFAULT."
+  (declare (side-effect-free t))
+  (let ((descriptor (alist-get kind gitlab--kind-descriptors)))
+    (if (and descriptor (plist-member descriptor property))
+        (plist-get descriptor property)
+      default)))
+
+(defun gitlab--kind-by-prefix (prefix)
+  "Return the object kind whose display descriptor has PREFIX."
+  (declare (side-effect-free t))
+  (cl-some (lambda (entry)
+             (when (equal prefix (plist-get (cdr entry) :prefix))
+               (car entry)))
+           gitlab--kind-descriptors))
+
+(defun gitlab--kind-of-mode (mode)
+  "Return the object kind whose detail mode MODE derives from, or nil."
+  (declare (side-effect-free t))
+  (cl-some (lambda (entry)
+             (when (provided-mode-derived-p
+                    mode (plist-get (cdr entry) :mode))
+               (car entry)))
+           gitlab--kind-descriptors))
+
+(defun gitlab--kind-link-type (kind &optional list-p)
+  "Return the Org link type of display KIND.
+With LIST-P non-nil, return the type of the collection of KIND."
+  (declare (side-effect-free t))
+  (when-let* ((prefix (gitlab--kind-property kind :prefix)))
+    (concat "gitlab-" prefix (if list-p "-list" ""))))
+
 ;;; Web URLs
 
 ;; A web URL names one GitLab object of one project on one instance, so
@@ -277,13 +377,15 @@
 
 (defconst gitlab--browse-url-regexp
   (concat "\\`https?://\\([^/?#]+\\)/"
-          "\\(.+?\\)/-/\\(merge_requests\\|pipelines\\|jobs\\|work_items\\|issues\\)/"
+          "\\(.+?\\)/-/\\("
+          (mapconcat #'regexp-quote (gitlab-data--url-paths) "\\|")
+          "\\)/"
           "\\([0-9]+\\)")
   "Regexp that matches the web URL of a GitLab object.
 Group 1 is the instance host, group 2 the project path, group 3 the
-object family and group 4 the number.  The text behind the number
-stays free, so a /diffs suffix, a query string and a note anchor
-still match.")
+object family and group 4 the number.  The object families come from
+the kind descriptors.  The text behind the number stays free, so a
+/diffs suffix, a query string and a note anchor still match.")
 
 (defun gitlab-browse-url (url &rest _arguments)
   "Open the GitLab object that URL names in its own buffer.
@@ -295,15 +397,9 @@ own instance and project, so a link of another project or of a
 private instance opens the buffer of that project.  Return nil
 when URL names no known object, and ignore ARGUMENTS, because a
 display buffer takes a new window flag from its own command."
-  (when-let* ((object (gitlab--url-object url)))
-    (pcase (car object)
-      ('merge-request (gitlab-display-merge-request
-                       (nth 1 object) (nth 2 object)))
-      ('work-item (gitlab-display-work-item
-                   (nth 1 object) (nth 2 object)))
-      ('pipeline (gitlab-display-pipeline (nth 1 object) (nth 2 object)))
-      ('job (gitlab-display-job-log
-             (nth 1 object) nil nil (nth 2 object))))
+  (when-let* ((object (gitlab--url-object url))
+              (display (gitlab--kind-property (car object) :display)))
+    (funcall display (nth 1 object) (nth 2 object))
     t))
 
 (defconst gitlab--browse-url-handler-entry
@@ -1978,17 +2074,13 @@ project, still names its object; an unknown family answers nil."
              (string-match gitlab--browse-url-regexp url))
     (let ((host (match-string 1 url))
           (path (match-string 2 url))
-          (kind (match-string 3 url))
+          (kind (gitlab-data--kind-from-url-path (match-string 3 url)))
           (id (match-string 4 url)))
-      (list (pcase kind
-              ("merge_requests" 'merge-request)
-              ("pipelines" 'pipeline)
-              ("jobs" 'job)
-              ("work_items" 'work-item)
-              ("issues" 'work-item))
-            id
-            (gitlab-cli-repository-normalize
-             (format "https://%s/%s" host path))))))
+      (when kind
+        (list kind
+              id
+              (gitlab-cli-repository-normalize
+               (format "https://%s/%s" host path)))))))
 
 (defun gitlab--identifier-object (kind text context source)
   "Return the object of KIND that TEXT names, as a list.
@@ -2008,30 +2100,24 @@ project."
               context)
             source))))
 
+(defun gitlab--kind-property-object ()
+  "Return (KIND . VALUE) of the kind text property at point, or nil."
+  (cl-some (lambda (entry)
+             (let ((value (get-text-property
+                           (point) (plist-get (cdr entry) :property))))
+               (when value
+                 (cons (car entry) value))))
+           gitlab--kind-descriptors))
+
 (defun gitlab--property-object ()
   "Return (KIND ID CONTEXT SOURCE) from the text property at point.
 SOURCE is `property', or `url' for a web URL of the object."
-  (cond
-   ((get-text-property (point) 'gitlab-job-id)
-    (gitlab--identifier-object
-     'job (get-text-property (point) 'gitlab-job-id)
-     gitlab--context 'property))
-   ((get-text-property (point) 'gitlab-pipeline-id)
-    (gitlab--identifier-object
-     'pipeline (get-text-property (point) 'gitlab-pipeline-id)
-     gitlab--context 'property))
-   ((get-text-property (point) 'gitlab-merge-request-iid)
-    (gitlab--identifier-object
-     'merge-request (get-text-property (point) 'gitlab-merge-request-iid)
-     gitlab--context 'property))
-   ((get-text-property (point) 'gitlab-work-item-iid)
-    (gitlab--identifier-object
-     'work-item (get-text-property (point) 'gitlab-work-item-iid)
-     gitlab--context 'property))
-   ((get-text-property (point) 'gitlab-url)
-    (when-let* ((object (gitlab--url-object
-                         (get-text-property (point) 'gitlab-url))))
-      (append object '(url))))))
+  (if-let* ((object (gitlab--kind-property-object)))
+      (gitlab--identifier-object
+       (car object) (cdr object) gitlab--context 'property)
+    (when-let* ((url (get-text-property (point) 'gitlab-url)))
+      (when-let* ((object (gitlab--url-object url)))
+        (append object '(url))))))
 
 (defun gitlab--buffer-object ()
   "Return (KIND ID CONTEXT buffer) of the display buffer, or nil."
@@ -2084,12 +2170,8 @@ command confirms it."
 
 (defun gitlab--kind-mode (kind)
   "Return the detail mode function of KIND."
-  (declare (pure t) (side-effect-free t))
-  (pcase kind
-    ('merge-request #'gitlab-merge-request-mode)
-    ('work-item #'gitlab-work-item-mode)
-    ('pipeline #'gitlab-pipeline-mode)
-    ('job #'gitlab-job-log-mode)))
+  (declare (side-effect-free t))
+  (gitlab--kind-property kind :mode))
 
 (defun gitlab--write-buffer (kind id context)
   "Return the buffer that a write of KIND, ID and CONTEXT refreshes.
@@ -2113,21 +2195,23 @@ buffer, so the write touches no foreign buffer."
 (defun gitlab-open-at-point ()
   "Open the GitLab object at point.
 Read the text properties that the renderers attach: a job opens
-its log, a pipeline opens its detail buffer, a merge request opens
-its detail buffer, a commit opens its own view and a web URL opens
-the browser."
+its log, a pipeline opens its detail buffer, a merge request or
+work item opens its detail buffer, a commit opens its own view and
+a web URL opens the browser."
   (interactive nil gitlab-detail-mode)
   (cond
-   ((get-text-property (point) 'gitlab-job-id)
-    (gitlab-display-job-log
-     (get-text-property (point) 'gitlab-job-id)
-     (get-text-property (point) 'gitlab-job-name)))
-   ((get-text-property (point) 'gitlab-pipeline-id)
-    (gitlab-display-pipeline
-     (get-text-property (point) 'gitlab-pipeline-id)))
-   ((get-text-property (point) 'gitlab-merge-request-iid)
-    (gitlab-display-merge-request
-     (get-text-property (point) 'gitlab-merge-request-iid)))
+   ((when-let* ((object (gitlab--kind-property-object)))
+      (let* ((kind (car object))
+             (value (cdr object))
+             (name-property (gitlab--kind-property kind :name-property))
+             (name (and name-property
+                        (get-text-property (point) name-property)))
+             (property-display (gitlab--kind-property
+                                kind :property-display)))
+        (if property-display
+            (funcall property-display value name)
+          (funcall (gitlab--kind-property kind :display) value))
+        t)))
    ((get-text-property (point) 'gitlab-commit-sha)
     (gitlab-git-show-commit (get-text-property (point) 'gitlab-commit-sha)))
    ((get-text-property (point) 'gitlab-url)
@@ -2385,7 +2469,7 @@ without blocking Emacs."
 
 (cl-defun gitlab--prepare-buffer (name mode id
                                   &key repository scope setup cleanup start)
-  "Prepare and return the display buffer of MODE and ID.
+  "Prepare and return the display buffer that NAME names in MODE for ID.
 NAME is a function of ID and the project context that returns the
 buffer name.  REPOSITORY names the project and the instance of the
 object, and defaults to `gitlab-repository'.  SCOPE names a group
@@ -2422,6 +2506,20 @@ does not display the buffer."
       (gitlab--update-list-buffers-directory)
       (funcall (or start #'gitlab--refresh)))
     target))
+
+(defun gitlab--prepare-kind (kind id &optional repository)
+  "Prepare and return the detail buffer of KIND and ID in REPOSITORY."
+  (let ((mode (gitlab--kind-property kind :mode)))
+    (unless mode
+      (user-error "Unknown GitLab kind: %S" kind))
+    (gitlab--prepare-buffer
+     (gitlab--kind-property kind :namer)
+     mode id
+     :repository repository
+     :cleanup (or (gitlab--kind-property kind :cleanup)
+                  #'gitlab--kill-pending)
+     :start (or (gitlab--kind-property kind :start)
+                #'gitlab--refresh))))
 
 ;;; List mode
 
@@ -2519,11 +2617,11 @@ the ID of a job row are the cdr of the key."
   "Display the object of KIND named ID.
 A kind without a detail buffer signals a user error, so a row that
 names no GitLab object never opens something else."
-  (pcase kind
-    ('merge-request (gitlab-display-merge-request id))
-    ('work-item (gitlab-display-work-item id))
-    ('pipeline (gitlab-display-pipeline id))
-    (_ (user-error "No view for a %s" kind))))
+  (let ((display (and (gitlab--kind-property kind :list-visit)
+                      (gitlab--kind-property kind :display))))
+    (if display
+        (funcall display id)
+      (user-error "No view for a %s" kind))))
 
 (cl-defmethod list-row-visit ((row gitlab-list-row))
   "Display the object of ROW.
@@ -2707,45 +2805,32 @@ the cell text differs from the identifier, as in a group list."
 
 ;;; Bookmarks
 
-(defconst gitlab--bookmark-labels
-  '((merge-request . "GitLab MR")
-    (work-item . "GitLab Work Item")
-    (pipeline . "GitLab Pipeline")
-    (job . "GitLab Job")
-    (merge-request-list . "GitLab Merge Requests")
-    (work-item-list . "GitLab Work Items")
-    (pipeline-list . "GitLab Pipelines"))
-  "Name prefix of each bookmarkable GitLab buffer kind.")
+(defun gitlab--bookmark-base-kind (kind)
+  "Return the object kind of the list KIND, or KIND itself."
+  (declare (pure t) (side-effect-free t))
+  (intern (string-remove-suffix "-list" (symbol-name kind))))
+
+(defun gitlab--bookmark-link-type (kind)
+  "Return the Org link type of bookmark KIND."
+  (declare (side-effect-free t))
+  (let ((list-p (string-suffix-p "-list" (symbol-name kind))))
+    (gitlab--kind-link-type
+     (if list-p (gitlab--bookmark-base-kind kind) kind)
+     list-p)))
 
 (defun gitlab--bookmark-label (kind)
   "Return the bookmark name prefix of KIND in the current buffer.
 A merge request or work item list of a group says so, because the
 context alone names a group and a project the same way to a reader."
   (declare (side-effect-free t))
-  (cond
-   ((and (eq kind 'merge-request-list) (eq gitlab--scope 'group))
-    "GitLab Group Merge Requests")
-   ((and (eq kind 'work-item-list) (eq gitlab--scope 'group))
-    "GitLab Group Work Items")
-   (t (alist-get kind gitlab--bookmark-labels))))
-
-(defconst gitlab--bookmark-link-types
-  '((merge-request . "gitlab-mr")
-    (work-item . "gitlab-work-item")
-    (pipeline . "gitlab-pipeline")
-    (job . "gitlab-job")
-    (merge-request-list . "gitlab-mr-list")
-    (work-item-list . "gitlab-work-item-list")
-    (pipeline-list . "gitlab-pipeline-list"))
-  "Org link type of each bookmarkable GitLab buffer kind.
-A bookmark stores the same text as its location, so a bookmark
-record, an Org link and an xref identifier name one object with
-one syntax.")
-
-(defun gitlab--bookmark-base-kind (kind)
-  "Return the object kind of the list KIND, or KIND itself."
-  (declare (pure t) (side-effect-free t))
-  (intern (string-remove-suffix "-list" (symbol-name kind))))
+  (let ((list-p (string-suffix-p "-list" (symbol-name kind))))
+    (if list-p
+        (let* ((base (gitlab--bookmark-base-kind kind))
+               (group (and (eq gitlab--scope 'group)
+                           (gitlab--kind-property
+                            base :group-bookmark-label))))
+          (or group (gitlab--kind-property base :list-bookmark-label)))
+      (gitlab--kind-property kind :bookmark-label))))
 
 (defun gitlab--identifier-repository ()
   "Return the context of the current buffer in identifier form.
@@ -2761,10 +2846,11 @@ A list KIND takes no ID and names the project alone, so a
 collection bookmark keeps its meaning when the table changes."
   (let ((path (gitlab-data-identifier (gitlab--bookmark-base-kind kind)
                                       id
-                                      (gitlab--identifier-repository))))
+                                      (gitlab--identifier-repository)))
+        (type (gitlab--bookmark-link-type kind)))
     (if path
-        (concat (alist-get kind gitlab--bookmark-link-types) ":" path)
-      (alist-get kind gitlab--bookmark-link-types))))
+        (concat type ":" path)
+      type)))
 
 (defun gitlab--bookmark-target ()
   "Return the position target of the current display buffer, or nil.

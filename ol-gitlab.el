@@ -39,7 +39,9 @@
 ;; `gitlab-mr:' link, and a point on a job row of a pipeline buffer
 ;; yields a `gitlab-job:' link.  Export writes an HTML anchor when the
 ;; project is known, because the web URL needs the project path;
-;; without it the link keeps its text form.
+;; without it the link keeps its text form.  The link types come from the
+;; display descriptors, so this file registers one link type per object
+;; kind without a second kind table.
 ;;
 ;; A path names its project when it holds one:
 ;;
@@ -63,20 +65,19 @@
 
 (require 'org)
 (require 'gitlab-data)
+(require 'gitlab-mode)
 (require 'gitlab-merge-request)
 (require 'gitlab-work-item)
 (require 'gitlab-pipeline)
 
 (defun gitlab-org--kind (type)
   "Return the GitLab kind of the Org link TYPE."
-  (declare (pure t) (side-effect-free t))
-  (pcase type
-    ("gitlab-mr" 'merge-request)
-    ("gitlab-work-item" 'work-item)
-    ("gitlab-pipeline" 'pipeline)
-    ("gitlab-job" 'job)
-    (_ (signal 'gitlab-error
-               (list (format "Unknown GitLab link type: %S" type))))))
+  (declare (side-effect-free t))
+  (let ((prefix (and (string-prefix-p "gitlab-" type)
+                     (string-remove-prefix "gitlab-" type))))
+    (or (and prefix (gitlab--kind-by-prefix prefix))
+        (signal 'gitlab-error
+                (list (format "Unknown GitLab link type: %S" type))))))
 
 (defun gitlab-org--link (type id)
   "Return the Org link text of TYPE to ID in the current project.
@@ -124,32 +125,33 @@ unknown project leaves TEXT alone."
      ((eq backend 'latex) (format "\\href{%s}{%s}" url text))
      (t (format "%s (%s)" text url)))))
 
-(defun gitlab-org--open (kind path open)
-  "Open the GitLab object of KIND and PATH with OPEN.
+(defun gitlab-org--open (kind path)
+  "Open the GitLab object of KIND and PATH.
 KIND selects the identifier syntax.  A PATH that names a project
 runs the display command with that project, so one link opens an
 object of another project."
   (let* ((identifier (gitlab-org--identifier kind path))
          (repository (car identifier))
-         (id (cdr identifier)))
+         (id (cdr identifier))
+         (display (gitlab--kind-property kind :display)))
     (let ((gitlab-repository (or repository gitlab-repository)))
-      (funcall open id))))
+      (funcall display id))))
 
 (defun gitlab-org--follow-mr (path _prefix)
   "Open the merge request named by PATH."
-  (gitlab-org--open 'merge-request path #'gitlab-display-merge-request))
+  (gitlab-org--open 'merge-request path))
 
 (defun gitlab-org--follow-work-item (path _prefix)
   "Open the work item named by PATH."
-  (gitlab-org--open 'work-item path #'gitlab-display-work-item))
+  (gitlab-org--open 'work-item path))
 
 (defun gitlab-org--follow-pipeline (path _prefix)
   "Open the pipeline named by PATH."
-  (gitlab-org--open 'pipeline path #'gitlab-display-pipeline))
+  (gitlab-org--open 'pipeline path))
 
 (defun gitlab-org--follow-job (path _prefix)
   "Open the job log named by PATH."
-  (gitlab-org--open 'job path #'gitlab-display-job-log))
+  (gitlab-org--open 'job path))
 
 (defun gitlab-org--store (type id description)
   "Store a link of TYPE to ID with DESCRIPTION.
@@ -159,74 +161,50 @@ DESCRIPTION is a format string that receives ID."
    :link (gitlab-org--link type id)
    :description (format description id)))
 
-(defun gitlab-org--store-buffer (type kind description)
-  "Store a link of TYPE to the current buffer of KIND.
+(defun gitlab-org--store-buffer (type mode description)
+  "Store a link of TYPE to the current buffer of MODE.
 DESCRIPTION is a format string that receives the object ID.  The
-function returns nil outside a GitLab buffer of KIND, because Org
+function returns nil outside a GitLab buffer of MODE, because Org
 calls the store function of every registered link type in every
 buffer, and it returns nil when the buffer has no object."
-  (when (and (derived-mode-p kind) gitlab--id)
+  (when (and (derived-mode-p mode) gitlab--id)
     (gitlab-org--store type (gitlab-data-id-string gitlab--id) description)))
 
-(defun gitlab-org--store-mr ()
-  "Store a link to the merge request in the current buffer."
-  (gitlab-org--store-buffer "gitlab-mr" 'gitlab-merge-request-mode
-                            "Merge request !%s"))
+(defun gitlab-org--store-kind (kind)
+  "Store a link to KIND in the current buffer.
+A point on a job row of a pipeline buffer belongs to the job, so
+the pipeline store returns nil there and the job link stores it."
+  (let* ((type (gitlab--kind-link-type kind))
+         (mode (gitlab--kind-property kind :mode))
+         (description (gitlab--kind-property kind :description)))
+    (cond
+     ((eq kind 'pipeline)
+      (unless (gitlab-pipeline-job-id-at-point)
+        (gitlab-org--store-buffer type mode description)))
+     ((eq kind 'job)
+      (if-let* ((id (gitlab-pipeline-job-id-at-point)))
+          (let ((name (get-text-property (point) 'gitlab-job-name)))
+            (org-link-store-props
+             :type type
+             :link (gitlab-org--link
+                    type (gitlab-data-id-string id))
+             :description (if name
+                              (format "Job %s (%s)" id name)
+                            (format description id))))
+        (gitlab-org--store-buffer type mode description)))
+     (t (gitlab-org--store-buffer type mode description)))))
 
-(defun gitlab-org--store-work-item ()
-  "Store a link to the work item in the current buffer."
-  (gitlab-org--store-buffer "gitlab-work-item" 'gitlab-work-item-mode
-                            "Work item %%%s"))
-
-(defun gitlab-org--store-pipeline ()
-  "Store a link to the pipeline in the current buffer.
-A point on a job row belongs to the job, so the call returns nil
-there and `gitlab-org--store-job' stores the job."
-  (unless (gitlab-pipeline-job-id-at-point)
-    (gitlab-org--store-buffer "gitlab-pipeline" 'gitlab-pipeline-mode
-                              "Pipeline #%s")))
-
-(defun gitlab-org--store-job ()
-  "Store a link to the job in the current buffer.
-A point on a job row of a pipeline buffer names that job.  The job
-log buffer names its own job."
-  (if-let* ((id (gitlab-pipeline-job-id-at-point)))
-      (let ((name (get-text-property (point) 'gitlab-job-name)))
-        (org-link-store-props
-         :type "gitlab-job"
-         :link (gitlab-org--link "gitlab-job" (gitlab-data-id-string id))
-         :description (if name
-                          (format "Job %s (%s)" id name)
-                        (format "Job %s" id))))
-    (gitlab-org--store-buffer "gitlab-job" 'gitlab-job-log-mode "Job %s")))
-
-(org-link-set-parameters
- "gitlab-mr"
- :follow #'gitlab-org--follow-mr
- :store #'gitlab-org--store-mr
- :export (lambda (path description backend)
-           (gitlab-org--export "gitlab-mr" path description backend)))
-
-(org-link-set-parameters
- "gitlab-work-item"
- :follow #'gitlab-org--follow-work-item
- :store #'gitlab-org--store-work-item
- :export (lambda (path description backend)
-           (gitlab-org--export "gitlab-work-item" path description backend)))
-
-(org-link-set-parameters
- "gitlab-pipeline"
- :follow #'gitlab-org--follow-pipeline
- :store #'gitlab-org--store-pipeline
- :export (lambda (path description backend)
-           (gitlab-org--export "gitlab-pipeline" path description backend)))
-
-(org-link-set-parameters
- "gitlab-job"
- :follow #'gitlab-org--follow-job
- :store #'gitlab-org--store-job
- :export (lambda (path description backend)
-           (gitlab-org--export "gitlab-job" path description backend)))
+(dolist (entry gitlab--kind-descriptors)
+  (let* ((kind (car entry))
+         (type (gitlab--kind-link-type kind)))
+    (when type
+      (org-link-set-parameters
+       type
+       :follow (lambda (path _prefix)
+                 (gitlab-org--open kind path))
+       :store (lambda () (gitlab-org--store-kind kind))
+       :export (lambda (path description backend)
+                 (gitlab-org--export type path description backend))))))
 
 (provide 'ol-gitlab)
 

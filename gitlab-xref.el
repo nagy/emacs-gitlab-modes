@@ -54,6 +54,10 @@
 ;; Completion writes the project form when the project is known.  An
 ;; identifier of another instance carries its host, as in
 ;; mr:group/project@gitlab.example.com!12.
+;;
+;; The backend reads the display descriptor of each object kind, so the
+;; text property, identifier prefix, description format, detail
+;; preparation and completion field stay in one table.
 
 ;;; Code:
 
@@ -61,48 +65,35 @@
 (require 'subr-x)
 (require 'xref)
 (require 'gitlab-data)
+(require 'gitlab-mode)
 (require 'gitlab-merge-request)
 (require 'gitlab-work-item)
 (require 'gitlab-pipeline)
 
-(defun gitlab-xref--merge-request-iid (iid)
-  "Return IID without a leading !.
-A merge request list row shows !IID in its cell, so the text
-property may carry the sigil.  The glab command needs the number."
-  (declare (pure t) (side-effect-free t))
-  (string-remove-prefix "!" iid))
+(defun gitlab-xref--prefixes ()
+  "Return the xref prefixes of the display object kinds."
+  (declare (side-effect-free t))
+  (delq nil
+        (mapcar (lambda (entry)
+                  (plist-get (cdr entry) :prefix))
+                gitlab--kind-descriptors)))
+
+(defconst gitlab-xref--text-regexp
+  (concat "\\(?:"
+          (mapconcat #'regexp-quote (gitlab-xref--prefixes) "\\|")
+          "\\):[^][(){}<>[:space:]]+")
+  "Regexp that matches a prefixed GitLab identifier.")
 
 (defun gitlab-xref--property-identifier ()
   "Return the identifier that a text property at point names."
-  (let ((repository gitlab-repository))
-    (cond
-     ((get-text-property (point) 'gitlab-merge-request-iid)
-      (format "mr:%s"
-              (gitlab-data-identifier
-               'merge-request
-               (gitlab-xref--merge-request-iid
-                (get-text-property (point) 'gitlab-merge-request-iid))
-               repository)))
-     ((get-text-property (point) 'gitlab-pipeline-id)
-      (format "pipeline:%s"
-              (gitlab-data-identifier
-               'pipeline
-               (get-text-property (point) 'gitlab-pipeline-id)
-               repository)))
-     ((get-text-property (point) 'gitlab-work-item-iid)
-      (let* ((parts (gitlab-data-identifier-split
-                     'work-item
-                     (gitlab-data-id-string
-                      (get-text-property (point) 'gitlab-work-item-iid))))
-             (id (string-remove-prefix "%" (cdr parts)))
-             (context (or (car parts) repository)))
-        (format "work-item:%s"
-                (gitlab-data-identifier 'work-item id context))))
-     ((get-text-property (point) 'gitlab-job-id)
-      (format "job:%s"
-              (gitlab-data-identifier
-               'job (get-text-property (point) 'gitlab-job-id)
-               repository))))))
+  (when-let* ((object (gitlab--kind-property-object)))
+    (let* ((kind (car object))
+           (parsed (gitlab--identifier-object
+                    kind (cdr object) gitlab-repository 'property))
+           (context (or (nth 2 parsed) gitlab-repository)))
+      (format "%s:%s"
+              (gitlab--kind-property kind :prefix)
+              (gitlab-data-identifier kind (nth 1 parsed) context)))))
 
 (defun gitlab-xref--text-identifier ()
   "Return the prefixed GitLab identifier under point, or nil."
@@ -113,7 +104,7 @@ property may carry the sigil.  The glab command needs the number."
       (goto-char (line-beginning-position))
       (while (and (not found)
                   (re-search-forward
-                   "\\(mr\\|work-item\\|pipeline\\|job\\):[^][(){}<>[:space:]]+"
+                   gitlab-xref--text-regexp
                    (line-end-position) t))
         (when (and (<= (match-beginning 0) point)
                    (<= point (match-end 0)))
@@ -150,76 +141,44 @@ names the project when it holds one.  The function prepares the
 display buffer without popping to it, so a definition does not
 move the window configuration."
   (let ((case-fold-search nil))
-    (cond
-     ((string-match "\\`mr:\\(.+\\)\\'" identifier)
-      (let* ((parts (gitlab-data-identifier-split
-                     'merge-request (match-string 1 identifier)))
-             (iid (gitlab-xref--merge-request-iid (cdr parts)))
-             (gitlab-repository (or (car parts) gitlab-repository))
-             (buffer (gitlab--prepare-detail
-                      #'gitlab-merge-request--buffer-name
-                      #'gitlab-merge-request-mode iid)))
-        (list (gitlab-xref--buffer-item
-               (format "Merge request !%s" iid) buffer))))
-     ((string-match "\\`work-item:\\(.+\\)\\'" identifier)
-      (let* ((parts (gitlab-data-identifier-split
-                     'work-item (match-string 1 identifier)))
-             (iid (string-remove-prefix "%" (cdr parts)))
-             (gitlab-repository (or (car parts) gitlab-repository))
-             (buffer (gitlab--prepare-detail
-                      #'gitlab-work-item--buffer-name
-                      #'gitlab-work-item-mode iid)))
-        (list (gitlab-xref--buffer-item
-               (format "Work item %%%s" iid) buffer))))
-     ((string-match "\\`pipeline:\\(.+\\)\\'" identifier)
-      (let* ((parts (gitlab-data-identifier-split
-                     'pipeline (match-string 1 identifier)))
+    (when (string-match "\\`\\([^:]+\\):\\(.+\\)\\'" identifier)
+      (let* ((prefix (match-string 1 identifier))
+             (kind (gitlab--kind-by-prefix prefix))
+             (parts (and kind
+                         (gitlab-data-identifier-split
+                          kind (match-string 2 identifier))))
              (id (cdr parts))
              (gitlab-repository (or (car parts) gitlab-repository))
-             (buffer (gitlab--prepare-detail
-                      #'gitlab-pipeline--buffer-name
-                      #'gitlab-pipeline-mode id)))
-        (list (gitlab-xref--buffer-item
-               (format "Pipeline #%s" id) buffer))))
-     ((string-match "\\`job:\\(.+\\)\\'" identifier)
-      (let* ((parts (gitlab-data-identifier-split
-                     'job (match-string 1 identifier)))
-             (id (cdr parts))
-             (gitlab-repository (or (car parts) gitlab-repository))
-             (buffer (gitlab-pipeline--prepare-job-log id)))
-        (list (gitlab-xref--buffer-item
-               (format "Job %s" id) buffer))))
-     (t nil))))
+             (buffer (and id (gitlab--prepare-kind kind id))))
+        (when buffer
+          (list (gitlab-xref--buffer-item
+                 (format (gitlab--kind-property kind :description) id)
+                 buffer)))))))
 
 (cl-defmethod xref-backend-identifier-completion-table ((_backend (eql gitlab)))
   "Return the known GitLab identifiers."
   (let ((repository gitlab-repository)
         identifiers)
-    (dolist (merge-request (gitlab-merge-request-list-cached))
-      (push (format "mr:%s"
-                    (gitlab-data-identifier
-                     'merge-request
-                     (gitlab-data-id-string
-                      (gitlab-data-field "iid" merge-request))
-                     repository))
-            identifiers))
-    (dolist (work-item (gitlab-work-item-list-cached))
-      (push (format "work-item:%s"
-                    (gitlab-data-identifier
-                     'work-item
-                     (gitlab-data-id-string
-                      (gitlab-data-field "iid" work-item))
-                     repository))
-            identifiers))
-    (dolist (pipeline (gitlab-pipeline-list-cached))
-      (push (format "pipeline:%s"
-                    (gitlab-data-identifier
-                     'pipeline
-                     (gitlab-data-id-string
-                      (gitlab-data-field "id" pipeline))
-                     repository))
-            identifiers))
-    (nreverse identifiers)))
+    (dolist (entry gitlab--kind-descriptors)
+      (let* ((kind (car entry))
+             (completion (gitlab--kind-property kind :completion))
+             (field (gitlab--kind-property kind :completion-field))
+             (prefix (gitlab--kind-property kind :prefix)))
+        (when completion
+          (setq identifiers
+                (append
+                 identifiers
+                 (mapcar
+                  (lambda (object)
+                    (format "%s:%s"
+                            prefix
+                            (gitlab-data-identifier
+                             kind
+                             (gitlab-data-id-string
+                              (gitlab-data-field field object))
+                             repository)))
+                  (funcall completion)))))))
+    identifiers))
 
 ;; No autoload cookie here: a cookie on a plain form copies the form
 ;; into the autoload file and creates no autoload stub, so the hook

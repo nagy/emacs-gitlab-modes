@@ -319,17 +319,14 @@ contributes nothing."
 (defun gitlab-evil--maybe-enable ()
   "Enable the matching local evil mode in the current buffer."
   (gitlab-evil--install-selection-end)
-  (cond
-   ((derived-mode-p 'gitlab-pipeline-mode)
-    (gitlab-evil-detail-mode 1))
-   ((derived-mode-p 'gitlab-merge-request-mode)
-    (gitlab-evil-detail-mode 1))
-   ((derived-mode-p 'gitlab-work-item-mode)
-    (gitlab-evil-detail-mode 1))
-   ((derived-mode-p 'gitlab-job-log-mode)
-    (gitlab-evil-job-log-mode 1))
-   ((derived-mode-p 'gitlab-list-mode)
-    (gitlab-evil-list-mode 1))))
+  (let ((kind (gitlab--kind-of-mode major-mode)))
+    (cond
+     ((derived-mode-p 'gitlab-list-mode)
+      (gitlab-evil-list-mode 1))
+     ((eq kind 'job)
+      (gitlab-evil-job-log-mode 1))
+     (kind
+      (gitlab-evil-detail-mode 1)))))
 
 (defun gitlab-evil--disable ()
   "Disable every local evil mode in the current buffer."

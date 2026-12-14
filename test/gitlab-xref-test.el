@@ -42,12 +42,12 @@
         prepared)
     (unwind-protect
         (progn
-          (cl-letf (((symbol-function 'gitlab--prepare-detail)
-                     (lambda (_buffer _mode id)
-                       (setq prepared id)
+          (cl-letf (((symbol-function 'gitlab--prepare-kind)
+                     (lambda (kind id)
+                       (setq prepared (list kind id))
                        buffer)))
             (xref-backend-definitions 'gitlab "mr:!12"))
-          (should (equal "12" prepared)))
+          (should (equal '(merge-request "12") prepared)))
       (kill-buffer buffer))))
 
 (ert-deftest gitlab-xref-text-identifier ()
@@ -64,8 +64,8 @@
   "A merge request identifier yields one xref item."
   (let ((buffer (generate-new-buffer "*GitLab xref test*")))
     (unwind-protect
-        (cl-letf (((symbol-function 'gitlab--prepare-detail)
-                   (lambda (_buffer _mode _id) buffer)))
+        (cl-letf (((symbol-function 'gitlab--prepare-kind)
+                   (lambda (_kind _id) buffer)))
           (let ((items (xref-backend-definitions
                         'gitlab "mr:12")))
             (should (= 1 (length items)))
@@ -88,13 +88,13 @@
         prepared repository)
     (unwind-protect
         (progn
-          (cl-letf (((symbol-function 'gitlab--prepare-detail)
-                     (lambda (_buffer _mode id)
-                       (setq prepared id
+          (cl-letf (((symbol-function 'gitlab--prepare-kind)
+                     (lambda (kind id)
+                       (setq prepared (list kind id)
                              repository gitlab-repository)
                        buffer)))
             (xref-backend-definitions 'gitlab "mr:group/project!12"))
-          (should (equal "12" prepared))
+          (should (equal '(merge-request "12") prepared))
           (should (equal "group/project" repository)))
       (kill-buffer buffer))))
 
@@ -111,16 +111,16 @@
         prepared)
     (unwind-protect
         (progn
-          (cl-letf (((symbol-function 'gitlab--prepare-detail)
-                     (lambda (_buffer _mode id)
-                       (setq prepared id)
+          (cl-letf (((symbol-function 'gitlab--prepare-kind)
+                     (lambda (kind id)
+                       (setq prepared (list kind id))
                        buffer)))
             (let ((items (xref-backend-definitions
                           'gitlab "work-item:group/project%21")))
               (should (= 1 (length items)))
               (should (string-match-p "Work item %21"
                                       (xref-item-summary (car items))))))
-          (should (equal "21" prepared)))
+          (should (equal '(work-item "21") prepared)))
       (kill-buffer buffer))))
 
 (ert-deftest gitlab-xref-completion-table ()
@@ -139,6 +139,24 @@
        (should (member "mr:group/project!12" ids))
        (should (member "work-item:group/project%21" ids))
        (should (member "pipeline:group/project#1003" ids))))))
+
+(ert-deftest gitlab-xref-job-definition ()
+  "A job identifier yields a job log definition."
+  (let ((buffer (generate-new-buffer "*GitLab xref job test*"))
+        prepared)
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'gitlab--prepare-kind)
+                     (lambda (kind id)
+                       (setq prepared (list kind id))
+                       buffer)))
+            (let ((items (xref-backend-definitions
+                          'gitlab "job:group/project&5001")))
+              (should (= 1 (length items)))
+              (should (string-match-p "Job 5001"
+                                      (xref-item-summary (car items))))))
+          (should (equal '(job "5001") prepared)))
+      (kill-buffer buffer))))
 
 (provide 'gitlab-xref-tests)
 

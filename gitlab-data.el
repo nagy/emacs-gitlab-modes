@@ -49,7 +49,9 @@
 ;; kind: ! for a merge request, % for a work item, # for a pipeline
 ;; and & for a job.  A project path and an optional @HOST precede the
 ;; sigil, so a bookmark, an Org link and an xref identifier share one
-;; syntax.
+;; syntax.  `gitlab-data-kind-descriptors' holds the identifier and
+;; web facts of every object kind, so the identifier, web URL and URL
+;; parser read one descriptor table.
 ;;
 ;; `gitlab-web-url' names one object on the web interface, and
 ;; `gitlab-web-collection-url' names the page of a collection.  A
@@ -148,21 +150,83 @@ ID is a number, a string or a symbol."
 
 ;;; Identifiers
 
+(defconst gitlab-data-kind-descriptors
+  '((merge-request
+     :sign "!"
+     :web-section "merge_requests"
+     :url-paths ("merge_requests")
+     :group-collection t)
+    (pipeline
+     :sign "#"
+     :web-section "pipelines"
+     :url-paths ("pipelines"))
+    (job
+     :sign "&"
+     :web-section "jobs"
+     :url-paths ("jobs"))
+    (work-item
+     :sign "%"
+     :web-section "work_items"
+     :url-paths ("work_items" "issues")
+     :group-collection t)
+    (commit
+     :web-section "commit"))
+  "Descriptor of each GitLab object kind.
+`:sign' is the identifier sigil of the kind, `:web-section' the path
+segment of its web URL, `:url-paths' the path segments that name a
+browsable object of the kind, and `:group-collection' whether the
+kind has a page for a group collection.")
+
+(defun gitlab-data--kind-descriptor (kind)
+  "Return the descriptor of KIND, or nil."
+  (declare (side-effect-free t))
+  (alist-get kind gitlab-data-kind-descriptors))
+
+(defun gitlab-data--kind-property (kind property &optional default)
+  "Return a field of KIND named PROPERTY, or DEFAULT.
+Signal `gitlab-error' when KIND has no descriptor."
+  (declare (side-effect-free t))
+  (let ((descriptor (gitlab-data--kind-descriptor kind)))
+    (unless descriptor
+      (signal 'gitlab-error
+              (list (format "Unknown GitLab kind: %S" kind))))
+    (if (plist-member descriptor property)
+        (plist-get descriptor property)
+      default)))
+
+(defun gitlab-data--url-paths ()
+  "Return every web URL path segment that names an object kind."
+  (declare (side-effect-free t))
+  (apply #'append
+         (mapcar (lambda (entry)
+                   (plist-get (cdr entry) :url-paths))
+                 gitlab-data-kind-descriptors)))
+
+(defun gitlab-data--kind-from-url-path (path)
+  "Return the kind whose URL paths hold PATH, or nil."
+  (declare (side-effect-free t))
+  (cl-some (lambda (entry)
+             (when (member path (plist-get (cdr entry) :url-paths))
+               (car entry)))
+           gitlab-data-kind-descriptors))
+
 (defconst gitlab-data-identifier-signs
-  '((merge-request . "!")
-    (pipeline . "#")
-    (job . "&")
-    (work-item . "%"))
+  (delq nil
+        (mapcar (lambda (entry)
+                  (let ((sign (plist-get (cdr entry) :sign)))
+                    (when sign (cons (car entry) sign))))
+                gitlab-data-kind-descriptors))
   "Sigil that separates a repository from the ID of each kind.
-A GitLab project path holds letters, digits, dots, hyphens and
-underscores only, so a sigil never appears in a path.")
+The value derives from `gitlab-data-kind-descriptors'.  A GitLab
+project path holds letters, digits, dots, hyphens and underscores
+only, so a sigil never appears in a path.")
 
 (defun gitlab-data-identifier-sign (kind)
   "Return the sigil of KIND.
 KIND is `merge-request', `pipeline', `job' or `work-item'.  Signal
 `gitlab-error' for another value."
-  (declare (pure t) (side-effect-free t))
-  (or (alist-get kind gitlab-data-identifier-signs)
+  (declare (side-effect-free t))
+  (or (gitlab-data--kind-property kind :sign)
       (signal 'gitlab-error
               (list (format "Unknown GitLab kind: %S" kind)))))
 
@@ -696,12 +760,8 @@ object."
   "Return the web section of KIND.
 KIND is `merge-request', `pipeline', `job', `commit' or `work-item'.
 A kind outside the list signals `gitlab-error'."
-  (declare (pure t) (side-effect-free t))
-  (or (alist-get kind '((merge-request . "merge_requests")
-                        (pipeline . "pipelines")
-                        (job . "jobs")
-                        (commit . "commit")
-                        (work-item . "work_items")))
+  (declare (side-effect-free t))
+  (or (gitlab-data--kind-property kind :web-section)
       (signal 'gitlab-error (list (format "Unknown GitLab kind: %S" kind)))))
 
 (defun gitlab-web--base-url (host)
@@ -742,7 +802,8 @@ it."
          (host (car split))
          (path (cdr split)))
     (when (and path (not (string-empty-p path))
-               (not (and group (eq kind 'pipeline))))
+               (or (not group)
+                   (gitlab-data--kind-property kind :group-collection)))
       (format "%s/%s%s/-/%s" (gitlab-web--base-url host)
               (if group "groups/" "") path
               (gitlab-web--section kind)))))

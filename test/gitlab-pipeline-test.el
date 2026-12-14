@@ -723,6 +723,23 @@ so a restart must clear them together with the text."
          (should-not (buffer-modified-p))))
      (kill-buffer first))))
 
+(ert-deftest gitlab-pipeline-prepare-kind-job ()
+  "The job descriptor prepares and starts its job log buffer."
+  (gitlab-test-with-environment
+   (let (started buffer)
+     (cl-letf (((symbol-function 'gitlab-job-log--start)
+                (lambda () (setq started (current-buffer))))
+               ((symbol-function 'gitlab-job-log--kill) #'ignore))
+       (setq buffer (gitlab--prepare-kind 'job "5001"))
+       (should (eq buffer started))
+       (unwind-protect
+           (with-current-buffer buffer
+             (should (derived-mode-p 'gitlab-job-log-mode))
+             (should (equal "5001" gitlab--id))
+             (should (equal (list #'gitlab-job-log-mode "5001" nil)
+                            gitlab--identity)))
+         (kill-buffer buffer))))))
+
 (ert-deftest gitlab-pipeline-job-log-point-stays-at-start ()
   "A job log opens at its first line and keeps point there."
   (gitlab-test-with-environment

@@ -76,7 +76,7 @@ answers nil until its first fetch has landed, because buffer-url
 would cache a built URL before the authoritative web_url arrives."
   (when (and gitlab--context
              gitlab--id
-             (memq gitlab--kind '(merge-request pipeline job work-item))
+             (gitlab--kind-property gitlab--kind :display)
              (or (derived-mode-p 'gitlab-detail-mode)
                  (derived-mode-p 'gitlab-job-log-mode)))
     (if (derived-mode-p 'gitlab-detail-mode)

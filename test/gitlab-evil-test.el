@@ -42,6 +42,7 @@
   (gitlab-test-with-environment
    (dolist (case '((gitlab-merge-request-mode . gitlab-evil-detail-mode)
                    (gitlab-work-item-mode . gitlab-evil-detail-mode)
+                   (gitlab-pipeline-mode . gitlab-evil-detail-mode)
                    (gitlab-merge-request-list-mode . gitlab-evil-list-mode)
                    (gitlab-job-log-mode . gitlab-evil-job-log-mode)))
      (with-temp-buffer
