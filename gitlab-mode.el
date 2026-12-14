@@ -114,7 +114,11 @@
 ;; so two projects and two instances never share one buffer.  The
 ;; buffer-local `gitlab--identity' holds the mode, the object ID and
 ;; the context, and a display command finds an open buffer by that
-;; identity, so a renamed buffer stays reachable.
+;; identity, so a renamed buffer stays reachable.  Detail, list and job
+;; log display share one preparation protocol in
+;; `gitlab--prepare-buffer', which resolves the context, finds the
+;; buffer, re-enters the mode, installs the directory and identity and
+;; starts the resource.
 ;;
 ;; The faces inherit a standard face, a Magit face or a Marginalia
 ;; face, so a theme that styles Magit or Marginalia styles GitLab too.
@@ -1036,12 +1040,15 @@ pipeline buffer is never stale."
 (defun gitlab--kill-pending ()
   "Cancel an in-flight fetch and forget its handle.
 A fetch that chains a second request stores it in the
-`gitlab-cli-follow-up' property, so this function cancels both."
-  (dolist (process (gitlab--pending-processes gitlab--pending))
-    (delete-process process))
-  (setq gitlab--pending nil
-        gitlab--refresh-requested nil
-        gitlab--fetch-marker nil))
+`gitlab-cli-follow-up' property, so this function cancels both.
+Clear the buffer state before deleting the processes, because a
+sentinel runs synchronously and must not see the old fetch as live."
+  (let ((pending gitlab--pending))
+    (setq gitlab--pending nil
+          gitlab--refresh-requested nil
+          gitlab--fetch-marker nil)
+    (dolist (process (gitlab--pending-processes pending))
+      (delete-process process))))
 
 (defun gitlab--pending-processes (pending)
   "Return PENDING and every process that it chains."
@@ -2374,6 +2381,48 @@ without blocking Emacs."
 (define-key gitlab-detail-mode-map [remap js-json-mode] #'gitlab-export-json)
 (define-key gitlab-detail-mode-map [remap json-ts-mode] #'gitlab-export-json)
 
+;;; Display session
+
+(cl-defun gitlab--prepare-buffer (name mode id
+                                  &key repository scope setup cleanup start)
+  "Prepare and return the display buffer of MODE and ID.
+NAME is a function of ID and the project context that returns the
+buffer name.  REPOSITORY names the project and the instance of the
+object, and defaults to `gitlab-repository'.  SCOPE names a group
+collection as a cons of `group' and a group context.  SETUP runs in
+the buffer before the start function.
+CLEANUP runs before the mode re-enters an existing buffer and
+defaults to `gitlab--kill-pending'.  START starts the fetch and
+defaults to `gitlab--refresh'.  An open display buffer of the same
+MODE, ID and context wins, whatever its current name is, so a
+renamed buffer stays in use.  The function captures the current
+buffer as the origin and the directory in which glab must run, then
+does not display the buffer."
+  (let* ((origin (current-buffer))
+         (directory (gitlab-cli-directory-of))
+         (group (gitlab--scope-group scope))
+         (repository (and (not group)
+                          (gitlab-cli-repository-normalize
+                           (or repository gitlab-repository))))
+         (context (or group repository
+                      (gitlab-git-context directory)))
+         (target (or (gitlab--identity-buffer mode id context)
+                     (get-buffer-create
+                      (generate-new-buffer-name
+                       (funcall name id context))))))
+    (with-current-buffer target
+      (funcall (or cleanup #'gitlab--kill-pending))
+      (let ((gitlab--pending-scope scope))
+        (funcall mode))
+      (setq-local gitlab--origin-buffer origin)
+      (gitlab--use-project-directory directory repository scope)
+      (setq-local gitlab--id id)
+      (setq-local gitlab--identity (list mode id gitlab--context))
+      (when setup (funcall setup))
+      (gitlab--update-list-buffers-directory)
+      (funcall (or start #'gitlab--refresh)))
+    target))
+
 ;;; List mode
 
 (defun gitlab--init-list-buffer ()
@@ -2389,27 +2438,14 @@ wins, whatever its current name is.  SETUP runs in the buffer
 before the fetch, so a display command can set the buffer-local
 arguments or the origin buffer.  SCOPE names a group collection as
 a cons of `group' and a group context, or nil for a project."
-  (let* ((origin (current-buffer))
-         (directory (gitlab-cli-directory-of))
-         (group (gitlab--scope-group scope))
-         (repository (and (not group)
-                          (gitlab-cli-repository-normalize
-                           gitlab-repository)))
-         (context (or group (gitlab-git-context directory)))
-         (target (or (gitlab--identity-buffer mode nil context)
-                     (get-buffer-create
-                      (generate-new-buffer-name
-                       (gitlab--contextual-name buffer context))))))
-    (with-current-buffer target
-      (let ((gitlab--pending-scope scope))
-        (funcall mode))
-      (setq-local gitlab--origin-buffer origin)
-      (gitlab--use-project-directory directory repository scope)
-      (setq-local gitlab--identity (list mode nil gitlab--context))
-      (when setup (funcall setup))
-      (gitlab--update-list-buffers-directory)
-      (gitlab-list--refresh))
-    (pop-to-buffer target)))
+  (pop-to-buffer
+   (gitlab--prepare-buffer
+    (lambda (_id context)
+      (gitlab--contextual-name buffer context))
+    mode nil
+    :scope scope
+    :setup setup
+    :start #'gitlab-list--refresh)))
 
 (defun gitlab-list--refresh ()
   "Fetch fresh data for the current list buffer."
@@ -2881,24 +2917,7 @@ buffer of the same MODE, ID and context wins, whatever its current
 name is, so a renamed buffer stays in use.  The function captures
 the current buffer as the origin and the directory in which glab
 must run, then does not display the buffer."
-  (let* ((origin (current-buffer))
-         (directory (gitlab-cli-directory-of))
-         (repository (gitlab-cli-repository-normalize
-                      (or repository gitlab-repository)))
-         (context (or repository (gitlab-git-context directory)))
-         (target (or (gitlab--identity-buffer mode id context)
-                     (get-buffer-create
-                      (generate-new-buffer-name
-                       (funcall name id context))))))
-    (with-current-buffer target
-      (funcall mode)
-      (setq-local gitlab--origin-buffer origin)
-      (gitlab--use-project-directory directory repository)
-      (setq-local gitlab--id id)
-      (setq-local gitlab--identity (list mode id gitlab--context))
-      (gitlab--update-list-buffers-directory)
-      (gitlab--refresh))
-    target))
+  (gitlab--prepare-buffer name mode id :repository repository))
 
 (defun gitlab--show-detail (name mode id &optional repository)
   "Show NAME in MODE for ID.

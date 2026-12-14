@@ -1922,31 +1922,17 @@ instance of the job, and it defaults to `gitlab-repository'.  The
 function captures the directory in which glab must run, starts
 `glab ci trace JOB-ID' and does not display the buffer.  An open job
 log of the same job and project wins, whatever its current name is."
-  (let* ((directory (gitlab-cli-directory-of))
-         (repository (gitlab-cli-repository-normalize
-                      (or repository gitlab-repository)))
-         (context (or repository (gitlab-git-context directory)))
-         (id (gitlab-data-id-string job-id))
-         (pipeline (and pipeline-id (gitlab-data-id-string pipeline-id)))
-         (buffer (or (gitlab--identity-buffer
-                      #'gitlab-job-log-mode id context)
-                     (get-buffer-create
-                      (generate-new-buffer-name
-                       (gitlab-pipeline--job-log-buffer-name id context))))))
-    (when (buffer-live-p buffer)
-      (with-current-buffer buffer
-        (when (processp gitlab-job-log--process)
-          (delete-process gitlab-job-log--process))))
-    (with-current-buffer buffer
-      (gitlab-job-log-mode)
-      (gitlab--use-project-directory directory repository)
-      (setq-local gitlab--id id)
-      (setq-local gitlab--identity (list #'gitlab-job-log-mode id gitlab--context))
-      (setq-local gitlab-job-log--name name)
-      (setq-local gitlab-job-log--pipeline-id pipeline)
-      (gitlab--update-list-buffers-directory)
-      (gitlab-job-log--start))
-    buffer))
+  (let ((id (gitlab-data-id-string job-id))
+        (pipeline (and pipeline-id (gitlab-data-id-string pipeline-id))))
+    (gitlab--prepare-buffer
+     #'gitlab-pipeline--job-log-buffer-name
+     #'gitlab-job-log-mode id
+     :repository repository
+     :cleanup #'gitlab-job-log--kill
+     :setup (lambda ()
+              (setq-local gitlab-job-log--name name)
+              (setq-local gitlab-job-log--pipeline-id pipeline))
+     :start #'gitlab-job-log--start)))
 
 ;;;###autoload
 (defun gitlab-display-job-log (job-id &optional name pipeline-id repository)

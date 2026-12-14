@@ -1073,6 +1073,53 @@ the vanished one, and to the root section when nothing is left."
 
 
 
+(ert-deftest gitlab-mode-prepare-buffer-session-order ()
+  "A display session cleans up, enters its mode, sets up and starts."
+  (gitlab-test-with-environment
+   (let* ((gitlab-repository "group/project")
+          (events nil)
+          (mode (lambda ()
+                  (push 'mode events)
+                  (setq-local gitlab--kind 'merge-request))))
+     (with-temp-buffer
+       (cl-letf (((symbol-function 'gitlab--refresh)
+                  (lambda () (push 'start events))))
+         (let ((buffer (gitlab--prepare-buffer
+                        (lambda (_id _context) "*GitLab session test*")
+                        mode "12"
+                        :cleanup (lambda () (push 'cleanup events))
+                        :setup (lambda () (push 'setup events)))))
+           (unwind-protect
+               (with-current-buffer buffer
+                 (should (equal '(start setup mode cleanup) events))
+                 (should (equal "12" gitlab--id))
+                 (should (equal (list mode "12" "group/project")
+                                gitlab--identity))
+                 (should (equal "group/project!12"
+                                list-buffers-directory)))
+             (kill-buffer buffer))))))))
+
+(ert-deftest gitlab-mode-kill-pending-clears-before-delete ()
+  "Cancelling a fetch clears its state before deleting its process."
+  (let ((process (make-pipe-process :name "gitlab-test-cancel" :noquery t)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq-local gitlab--pending process
+                      gitlab--refresh-requested t
+                      gitlab--fetch-marker (list nil))
+          (let (seen)
+            (cl-letf (((symbol-function 'delete-process)
+                       (lambda (_process)
+                         (setq seen (list gitlab--pending
+                                          gitlab--refresh-requested
+                                          gitlab--fetch-marker)))))
+              (gitlab--kill-pending))
+            (should (equal '(nil nil nil) seen))
+            (should-not gitlab--pending)
+            (should-not gitlab--refresh-requested)
+            (should-not gitlab--fetch-marker)))
+      (delete-process process))))
+
 (ert-deftest gitlab-mode-list-columns ()
   "Each list mode declares its columns and its default sort column.
 The library owns the fit, so the mode hands over the declaration
