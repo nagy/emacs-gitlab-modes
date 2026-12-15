@@ -573,6 +573,29 @@ view."
               #'gitlab-merge-request--open-region)
   (list-mode-init))
 
+(defun gitlab-merge-request--open-list (context)
+  "Display the merge request table for CONTEXT.
+CONTEXT is a plist with :all, :repository and :scope."
+  (let* ((all (plist-get context :all))
+         (repository (plist-get context :repository))
+         (scope (plist-get context :scope))
+         (arguments (if all
+                        (cons "--all" gitlab-merge-request-list-arguments)
+                      gitlab-merge-request-list-arguments)))
+    (if scope
+        (gitlab-list--show
+         gitlab-merge-request-list-buffer-name
+         #'gitlab-merge-request-list-mode
+         (lambda ()
+           (setq-local gitlab-list--arguments arguments))
+         scope)
+      (let ((gitlab-repository (or repository gitlab-repository)))
+        (gitlab-list--show
+         gitlab-merge-request-list-buffer-name
+         #'gitlab-merge-request-list-mode
+         (lambda ()
+           (setq-local gitlab-list--arguments arguments)))))))
+
 ;;;###autoload
 (defun gitlab-list-merge-requests (&optional all)
   "Display the merge requests of the current project.
@@ -582,16 +605,11 @@ context prompts for the project, because neither a Git remote nor
 `gitlab-repository' names one."
   (interactive "P")
   (let ((repository (unless (gitlab-git-context)
-                      (gitlab-read-repository)))
-        (arguments (if all
-                       (cons "--all" gitlab-merge-request-list-arguments)
-                     gitlab-merge-request-list-arguments)))
-    (let ((gitlab-repository (or repository gitlab-repository)))
-      (gitlab-list--show
-       gitlab-merge-request-list-buffer-name
-       #'gitlab-merge-request-list-mode
-       (lambda ()
-         (setq-local gitlab-list--arguments arguments))))))
+                      (gitlab-read-repository))))
+    (list-collection-display-list
+     (gitlab-read--collection 'merge-request
+                              #'gitlab-merge-request--open-list)
+     (list :all all :repository repository))))
 
 ;;;###autoload
 (defun gitlab-list-group-merge-requests (&optional all)
@@ -603,16 +621,11 @@ names no project.  With prefix argument ALL, include closed and
 merged requests by adding --all to the glab arguments."
   (interactive "P")
   (let ((group (gitlab-read-group
-                nil (and (eq gitlab--scope 'group) gitlab--context)))
-        (arguments (if all
-                       (cons "--all" gitlab-merge-request-list-arguments)
-                     gitlab-merge-request-list-arguments)))
-    (gitlab-list--show
-     gitlab-merge-request-list-buffer-name
-     #'gitlab-merge-request-list-mode
-     (lambda ()
-       (setq-local gitlab-list--arguments arguments))
-     (cons 'group group))))
+                nil (and (eq gitlab--scope 'group) gitlab--context))))
+    (list-collection-display-list
+     (gitlab-read--collection 'merge-request
+                              #'gitlab-merge-request--open-list)
+     (list :all all :scope (cons 'group group)))))
 
 ;;; Detail
 
@@ -953,24 +966,30 @@ project is unknown."
     (format "*GitLab MR !%s*" iid)))
 
 ;;;###autoload
-(defun gitlab-display-merge-request (iid &optional repository)
+(defun gitlab-display-merge-request (&optional iid repository)
   "Display the merge request with IID in its own buffer.
 IID is the project-scoped number, with or without a leading !, or
 a full identifier such as group/project!12.  REPOSITORY names the
 project and the instance of the merge request, and it defaults to
 the repository part of IID, to the project of the current directory
 or to the set `gitlab-repository'.  A merge request of another
-project opens in its own buffer."
-  (interactive (list (gitlab-read-merge-request-iid)))
-  (let* ((split (gitlab-data-identifier-split
-                 'merge-request (gitlab-data-id-string iid)))
-         (iid (cdr split))
-         (repository (or repository (car split))))
-    (when (string-prefix-p "!" iid)
-      (setq iid (substring iid 1)))
-    (gitlab--show-detail #'gitlab-merge-request--buffer-name
-                         #'gitlab-merge-request-mode
-                         iid repository)))
+project opens in its own buffer.  Interactively, IID is read with
+completion from the cached list."
+  (interactive)
+  (if iid
+      (let* ((split (gitlab-data-identifier-split
+                     'merge-request (gitlab-data-id-string iid)))
+             (iid (cdr split))
+             (repository (or repository (car split))))
+        (when (string-prefix-p "!" iid)
+          (setq iid (substring iid 1)))
+        (gitlab--show-detail #'gitlab-merge-request--buffer-name
+                             #'gitlab-merge-request-mode
+                             iid repository))
+    (list-collection-display
+     (gitlab-read--collection 'merge-request
+                              #'gitlab-merge-request--open-list)
+     "Merge request: ")))
 
 (provide 'gitlab-merge-request)
 

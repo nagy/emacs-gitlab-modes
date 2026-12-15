@@ -395,6 +395,18 @@ as well, and one left click keeps the selection."
   (list-mode-init)
   (add-hook 'kill-buffer-hook #'gitlab-pipeline--cancel-jobs nil t))
 
+(defun gitlab-pipeline--open-list (context)
+  "Display the pipeline table for CONTEXT.
+CONTEXT is a plist with :arguments and :repository."
+  (let ((arguments (plist-get context :arguments))
+        (repository (plist-get context :repository)))
+    (let ((gitlab-repository (or repository gitlab-repository)))
+      (gitlab-list--show
+       gitlab-pipeline-list-buffer-name
+       #'gitlab-pipeline-list-mode
+       (lambda ()
+         (setq-local gitlab-list--arguments arguments))))))
+
 ;;;###autoload
 (defun gitlab-list-pipelines (&optional arguments)
   "Display the CI pipelines of the current project.
@@ -410,12 +422,9 @@ context prompts for the project, because neither a Git remote nor
   (let ((arguments (or arguments gitlab-pipeline-list-arguments))
         (repository (unless (gitlab-git-context)
                       (gitlab-read-repository))))
-    (let ((gitlab-repository (or repository gitlab-repository)))
-      (gitlab-list--show
-       gitlab-pipeline-list-buffer-name
-       #'gitlab-pipeline-list-mode
-       (lambda ()
-         (setq-local gitlab-list--arguments arguments))))))
+    (list-collection-display-list
+     (gitlab-read--collection 'pipeline #'gitlab-pipeline--open-list)
+     (list :arguments arguments :repository repository))))
 
 (define-key gitlab-pipeline-list-mode-map (kbd "TAB")
             #'gitlab-pipeline-list-toggle-row)
@@ -795,17 +804,22 @@ project is unknown."
     (format "*GitLab Pipeline #%s*" pipeline-id)))
 
 ;;;###autoload
-(defun gitlab-display-pipeline (pipeline-id &optional repository)
+(defun gitlab-display-pipeline (&optional pipeline-id repository)
   "Display the pipeline with PIPELINE-ID in its own buffer.
 REPOSITORY names the project and the instance of the pipeline, and
 it defaults to the project of the current directory or to the set
 `gitlab-repository'.  A pipeline of another project opens in its
-own buffer."
-  (interactive (list (gitlab-read-pipeline-id)))
-  (let ((id (gitlab-data-id-string pipeline-id)))
-    (gitlab--show-detail #'gitlab-pipeline--buffer-name
-                         #'gitlab-pipeline-mode
-                         id repository)))
+own buffer.  Interactively, PIPELINE-ID is read with completion
+from the cached list."
+  (interactive)
+  (if pipeline-id
+      (let ((id (gitlab-data-id-string pipeline-id)))
+        (gitlab--show-detail #'gitlab-pipeline--buffer-name
+                             #'gitlab-pipeline-mode
+                             id repository))
+    (list-collection-display
+     (gitlab-read--collection 'pipeline #'gitlab-pipeline--open-list)
+     "Pipeline: ")))
 
 ;;; Job log
 

@@ -27,12 +27,14 @@
   (should (equal "21" (gitlab-read--strip "%21" '(?! ?# ?& ?%))))
   (should (equal "plain" (gitlab-read--strip "plain" '(?! ?#)))))
 
-(ert-deftest gitlab-read-selected ()
-  "A candidate wins, otherwise the typed ID is returned."
-  (should (equal "12" (gitlab-read--selected "!12" '(("!12" . "12"))
-                                              #'identity)))
-  (should (equal "99" (gitlab-read--selected "!99" nil #'identity)))
-  (should (equal "7" (gitlab-read--selected "&7" nil #'identity))))
+(ert-deftest gitlab-read-raw-input ()
+  "A typed ID with no candidate strips its sigil."
+  (gitlab-test-with-environment
+   (cl-letf (((symbol-function 'gitlab-pipeline-list-cached)
+              (lambda () nil))
+             ((symbol-function 'completing-read)
+              (lambda (&rest _arguments) "#99")))
+     (should (equal "99" (gitlab-read-pipeline-id))))))
 
 (ert-deftest gitlab-read-number ()
   "The sort number of a candidate ignores its sigil."
@@ -46,39 +48,38 @@
                  (gitlab-read--sort-by-number '("#10" "#9" "!100")))))
 
 (ert-deftest gitlab-read-annotation ()
-  "The annotation of a candidate names the object behind it."
-  (let* ((candidates '(("!12" . ((title . "Fix") (state . "opened")))))
-         (annotate
-          (gitlab-read--annotator
-           candidates
-           (lambda (object)
-             (format "%s  [%s]" (alist-get 'title object)
-                     (alist-get 'state object))))))
-    (should (equal "  Fix  [opened]" (funcall annotate "!12")))
-    (should-not (funcall annotate "!99"))))
+  "The annotation of a merge request names its title and state."
+  (should (equal "  Seven  [opened]"
+                 (gitlab-read--merge-request-annotation
+                  '((title . "Seven") (state . "opened")))))
+  (should (equal "  success  main"
+                 (gitlab-read--pipeline-annotation
+                  '((status . "success") (ref . "main"))))))
 
 (ert-deftest gitlab-read-merge-request-metadata ()
-  "The merge request prompt declares its category and annotation."
+  "The merge request table declares category, annotation and number sort."
   (gitlab-test-with-environment
-   (let (collection category annotation)
+   (let (collection category annotation sort)
      (cl-letf (((symbol-function 'gitlab-merge-request-list-cached)
                 (lambda ()
                   '(((iid . 7) (title . "Seven") (state . "opened"))
                     ((iid . 10) (title . "Ten") (state . "closed")))))
                ((symbol-function 'completing-read)
-                (lambda (_prompt completions &rest _arguments)
-                  (setq collection (append completions nil)
-                        category (plist-get completion-extra-properties
-                                            :category)
-                        annotation
-                        (funcall (plist-get completion-extra-properties
-                                            :annotation-function)
-                                 "!7"))
+                (lambda (_prompt table &rest _arguments)
+                  (setq collection (funcall table "" nil t))
+                  (let ((entries (cdr (funcall table "" nil 'metadata))))
+                    (setq category (alist-get 'category entries)
+                          sort (alist-get 'display-sort-function entries)
+                          annotation
+                          (funcall (alist-get 'annotation-function entries)
+                                   "!7")))
                   "!7")))
        (should (equal "7" (gitlab-read-merge-request-iid))))
      (should (equal '("!7" "!10") collection))
      (should (eq 'gitlab-merge-request category))
-     (should (equal "  Seven  [opened]" annotation)))))
+     (should (equal "  Seven  [opened]" annotation))
+     (should (equal '("!9" "!10" "!100")
+                    (funcall sort '("!10" "!100" "!9")))))))
 
 (ert-deftest gitlab-read-repository-current-mark ()
   "The prompt of a project marks the project of the directory."
@@ -175,7 +176,7 @@ history file."
                  ((symbol-function 'completing-read)
                   (lambda (_prompt _collection &rest arguments)
                     (setq history (nth 3 arguments))
-                    ""))
+                    "1"))
                  ;; The job prompt reads its pipeline first, so the
                  ;; pipeline prompt stays out of that case.
                  ((symbol-function 'gitlab-read-pipeline-id)

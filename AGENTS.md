@@ -34,7 +34,8 @@ behavior of its options, keys and commands.
 - `gitlab-merge-request.el`, `gitlab-work-item.el`, `gitlab-pipeline.el`:
   resource families.  Each one carries a list mode, a detail mode, the
   parent view of a detail buffer and the keys.
-- `gitlab-read.el`: completion of IDs, projects and groups.
+- `gitlab-read.el`: completion of IDs, projects and groups, and the
+  `list-collection` declarations shared by the display and list commands.
 - `gitlab-export.el`: JSON export of the current display buffer.
 - `gitlab-evil.el`: optional evil key layer.
 - `gitlab-buffer-url.el`: optional buffer URL provider.
@@ -90,6 +91,19 @@ row structs and the asynchronous refresh pipeline.  It also owns the
 point record, the faces, the buttons, the text links, the navigation
 and the bookmark records.  A resource family adds a mode body, a
 fetch function, a row type, an inserter hook and a buffer namer.
+
+### Collections
+
+`gitlab-read.el` declares one `list-collection` from
+`list-mode-collection` per object kind.  The declaration holds the
+cached rows, label, annotation, number sort, raw ID resolution and
+display visit of the kind, plus the table opener that a resource family
+supplies.  A kind's display command reads one row through
+`list-collection-display`, and its list commands open the table through
+`list-collection-display-list` with a context plist of the scope,
+arguments and repository.  The concurrency rule of `list-mode` stays:
+completion rows are synchronous from the cache, while the table opener
+starts the asynchronous list refresh.
 
 ### List rows
 
@@ -179,6 +193,11 @@ out of the entry library.  Each one registers itself at its own load.
   asynchronous error callback receives a condition list, not a string.
 - The cache serves prompts only.  A display buffer fetches fresh data
   on every refresh.
+- The display command and list commands of a kind share one
+  `list-collection` from `list-mode-collection`; it owns the cached rows,
+  labels, annotations, number sort, raw ID resolution, visit and table
+  opener.  Do not hand-write a completion table or table opener beside
+  it.
 - `GLAB_NO_PROMPT=1` stays in the process environment, and a write that
   glab would confirm passes `--yes`.  A job trace stream keeps no
   timeout, a request keeps `gitlab-cli-timeout`.

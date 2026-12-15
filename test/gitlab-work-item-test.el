@@ -181,19 +181,33 @@
                   '(((iid . 7) (title . "Seven") (state . "opened"))
                     ((iid . 10) (title . "Ten") (state . "closed")))))
                ((symbol-function 'completing-read)
-                (lambda (_prompt completions &rest _arguments)
-                  (setq collection (append completions nil)
-                        category (plist-get completion-extra-properties
-                                            :category)
-                        annotation
-                        (funcall (plist-get completion-extra-properties
-                                            :annotation-function)
-                                 "%7"))
+                (lambda (_prompt table &rest _arguments)
+                  (setq collection (funcall table "" nil t))
+                  (let ((entries (cdr (funcall table "" nil 'metadata))))
+                    (setq category (alist-get 'category entries)
+                          annotation
+                          (funcall (alist-get 'annotation-function entries)
+                                   "%7")))
                   "%7")))
        (should (equal "7" (gitlab-read-work-item-iid))))
      (should (equal '("%7" "%10") collection))
      (should (eq 'gitlab-work-item category))
      (should (equal "  Seven  [opened]" annotation)))))
+
+(ert-deftest gitlab-work-item-display-command-reads-with-collection ()
+  "The display command reads a typed ID through the collection."
+  (gitlab-test-with-environment
+   (let (arguments)
+     (cl-letf (((symbol-function 'gitlab-work-item-list-cached)
+                (lambda () nil))
+               ((symbol-function 'completing-read)
+                (lambda (&rest _arguments) "%22"))
+               ((symbol-function 'gitlab--show-detail)
+                (lambda (&rest value)
+                  (setq arguments value)
+                  (current-buffer))))
+       (call-interactively #'gitlab-display-work-item))
+     (should (equal "22" (nth 2 arguments))))))
 
 (ert-deftest gitlab-work-item-bookmark-record ()
   "A work item buffer stores its identifier as the bookmark location."

@@ -113,6 +113,10 @@ Three global keys are a useful start:
 The list commands prompt for the project when the current directory
 names none.  Each project and each instance gets its own buffer, so
 several lists stay open side by side.
+The display command and the list commands of a kind share one
+=list-collection= declaration from =list-mode-collection=, so cached
+completion rows, labels, annotations, number sorting, raw ID
+resolution, visits and the table opener cannot drift.
 
 * Essential keys
 
@@ -272,7 +276,8 @@ its own layer:
   including the job log.
 - =gitlab-git.el=: local Git reads and the Magit views.
 - =gitlab-cli.el=, =gitlab-data.el= and =gitlab-read.el=: transport,
-  data entry points, identifiers and completion.
+  data entry points, identifiers, completion and the collection
+  declarations shared by the display and list commands.
 - =gitlab-evil.el=, =gitlab-buffer-url.el=, =ol-gitlab.el=,
   =gitlab-xref.el= and =gitlab-export.el=: the optional layers and the
   JSON export.

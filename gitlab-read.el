@@ -54,11 +54,19 @@
 ;; `gitlab-read-merge-request-history' and
 ;; `gitlab-read-repository-history', so `savehist-mode' restores the
 ;; answers of one session in the next one.
+;;
+;; Every resource prompt is a `list-collection' from
+;; `list-mode-collection'.  The kind descriptor holds the cached row
+;; source, label, annotation, number sort, raw input resolution and
+;; display visit, so a kind's display command and list commands share
+;; one declaration.  The job prompt builds its collection over the
+;; jobs of the pipeline that its first prompt chose.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'subr-x)
+(require 'list-mode-collection)
 (require 'gitlab-data)
 (require 'gitlab-git)
 
@@ -192,34 +200,137 @@ character of the text."
           (< (gitlab-read--number left)
              (gitlab-read--number right)))))
 
-(defun gitlab-read--candidates (objects id-function)
-  "Return a completion alist of OBJECTS.
-The candidate of an object is the text that ID-FUNCTION returns,
-and the value keeps the object, so an annotation and the default
-answer read the object and not its candidate text."
-  (mapcar (lambda (object) (cons (funcall id-function object) object))
-          objects))
+(defun gitlab-read--merge-request-rows (_context)
+  "Return the cached merge requests for completion."
+  (gitlab-merge-request-list-cached))
 
-(defun gitlab-read--selected (input candidates id-function)
-  "Return the ID that INPUT names in CANDIDATES.
-INPUT is the text of the prompt, CANDIDATES the alist of
-`gitlab-read--candidates' and ID-FUNCTION the ID string of an
-object.  A candidate wins; otherwise the function returns INPUT
-without a leading !, #, & or %."
-  (declare (pure t) (side-effect-free t))
-  (if-let* ((object (cdr (assoc input candidates))))
-      (funcall id-function object)
-    (gitlab-read--strip input '(?! ?# ?& ?%))))
+(defun gitlab-read--work-item-rows (_context)
+  "Return the cached work items for completion."
+  (gitlab-work-item-list-cached))
 
-(defun gitlab-read--annotator (candidates description)
-  "Return an annotation function for CANDIDATES.
-CANDIDATES is the alist of `gitlab-read--candidates', and
-DESCRIPTION is a function of one object that returns the text
-that follows its candidate in the completions buffer."
-  (lambda (candidate)
-    (when-let* ((object (cdr (assoc candidate candidates)))
-                (text (funcall description object)))
-      (concat "  " text))))
+(defun gitlab-read--pipeline-rows (_context)
+  "Return the cached pipelines for completion."
+  (gitlab-pipeline-list-cached))
+
+(defun gitlab-read--merge-request-annotation (object)
+  "Return the completion annotation of merge request OBJECT."
+  (format "  %s  [%s]"
+          (gitlab-data-field-string "title" object)
+          (gitlab-data-field-string "state" object)))
+
+(defun gitlab-read--work-item-annotation (object)
+  "Return the completion annotation of work item OBJECT."
+  (format "  %s  [%s]"
+          (gitlab-data-field-string "title" object)
+          (gitlab-data-field-string "state" object)))
+
+(defun gitlab-read--pipeline-annotation (object)
+  "Return the completion annotation of pipeline OBJECT."
+  (format "  %s  %s"
+          (gitlab-data-field-string "status" object)
+          (gitlab-data-field-string "ref" object)))
+
+(defun gitlab-read--job-annotation (object)
+  "Return the completion annotation of job OBJECT."
+  (format "  %s  %s  %s"
+          (gitlab-data-field-string "name" object)
+          (gitlab-data-field-string "stage" object)
+          (gitlab-data-field-string "status" object)))
+
+(defconst gitlab-read--kinds
+  '((merge-request
+     :field "iid"
+     :sigil "!"
+     :category gitlab-merge-request
+     :history gitlab-read-merge-request-history
+     :rows gitlab-read--merge-request-rows
+     :annotation gitlab-read--merge-request-annotation
+     :display gitlab-display-merge-request)
+    (work-item
+     :field "iid"
+     :sigil "%"
+     :category gitlab-work-item
+     :history gitlab-read-work-item-history
+     :rows gitlab-read--work-item-rows
+     :annotation gitlab-read--work-item-annotation
+     :display gitlab-display-work-item)
+    (pipeline
+     :field "id"
+     :sigil "#"
+     :category gitlab-pipeline
+     :history gitlab-read-pipeline-history
+     :rows gitlab-read--pipeline-rows
+     :annotation gitlab-read--pipeline-annotation
+     :display gitlab-display-pipeline)
+    (job
+     :field "id"
+     :sigil ""
+     :category gitlab-job
+     :history gitlab-read-job-history
+     :rows nil
+     :annotation gitlab-read--job-annotation
+     :display gitlab-display-job-log))
+  "Completion declaration of each GitLab object kind.
+The table names the identifier field and sigil, the completion
+category and history, the cached row source, the annotation
+function and the display command of a kind.")
+
+(defun gitlab-read--kind-spec (kind)
+  "Return the completion declaration of KIND."
+  (or (alist-get kind gitlab-read--kinds)
+      (user-error "Unknown GitLab kind: %S" kind)))
+
+(defun gitlab-read--object-id (kind object)
+  "Return the ID of KIND OBJECT."
+  (let ((spec (gitlab-read--kind-spec kind)))
+    (gitlab-data-id-string
+     (gitlab-data-field (plist-get spec :field) object))))
+
+(defun gitlab-read--object-label (kind object)
+  "Return the completion label of KIND OBJECT."
+  (let ((spec (gitlab-read--kind-spec kind)))
+    (format "%s%s"
+            (plist-get spec :sigil)
+            (gitlab-read--object-id kind object))))
+
+(defun gitlab-read--collection (kind &optional open rows)
+  "Return the `list-collection' of GitLab KIND.
+OPEN, when non-nil, opens the list table of KIND for a context
+plist.  ROWS, when non-nil, replaces the cached row source, as the
+job prompt fetches the jobs of one pipeline."
+  (let* ((spec (gitlab-read--kind-spec kind))
+         (source (or rows (plist-get spec :rows)))
+         (annotation (plist-get spec :annotation)))
+    (unless (functionp source)
+      (user-error "GitLab %s has no row source" kind))
+    (list-collection-create
+     :name (intern (format "GitLab %s" kind))
+     :category (plist-get spec :category)
+     :history (plist-get spec :history)
+     :rows source
+     :label (lambda (row _context)
+              (gitlab-read--object-label kind row))
+     :annotation (lambda (row _context)
+                   (funcall annotation row))
+     :sort #'gitlab-read--sort-by-number
+     :resolve (lambda (input _context)
+                (gitlab-read--strip input '(?! ?# ?& ?%)))
+     :visit (lambda (row _context)
+              (funcall (plist-get spec :display)
+                       (if (stringp row)
+                           row
+                         (gitlab-read--object-id kind row))))
+     :open open)))
+
+(defun gitlab-read--read-id (kind prompt &optional collection)
+  "Read the ID of GitLab KIND with completion.
+PROMPT names the prompt, and COLLECTION, when non-nil, supplies the
+rows instead of the cached list of KIND."
+  (let* ((collection (or collection (gitlab-read--collection kind)))
+         (row (list-collection-read-row collection prompt)))
+    (if (stringp row)
+        row
+      (gitlab-read--object-id kind row))))
 
 ;;;###autoload
 (defun gitlab-read-merge-request-iid (&optional prompt)
@@ -227,30 +338,7 @@ that follows its candidate in the completions buffer."
 PROMPT defaults to \"Merge request: \".  A typed ID wins when the
 list holds no matching candidate.  A candidate is the whole !IID,
 and its annotation holds the title and the state."
-  (let* ((merge-requests (gitlab-merge-request-list-cached))
-         (id-function
-          (lambda (merge-request)
-            (format "!%s" (gitlab-data-id-string
-                           (gitlab-data-field "iid" merge-request)))))
-         (candidates (gitlab-read--candidates merge-requests id-function))
-         (completion-extra-properties
-          (list :category 'gitlab-merge-request
-                :annotation-function
-                (gitlab-read--annotator
-                 candidates
-                 (lambda (merge-request)
-                   (format "%s  [%s]"
-                           (gitlab-data-field-string "title" merge-request)
-                           (gitlab-data-field-string "state" merge-request))))
-                :display-sort-function #'gitlab-read--sort-by-number))
-         (input (completing-read (or prompt "Merge request: ")
-                                 (mapcar #'car candidates)
-                                 nil nil nil
-                                 'gitlab-read-merge-request-history)))
-    (gitlab-read--selected
-     input candidates
-     (lambda (merge-request)
-       (gitlab-data-id-string (gitlab-data-field "iid" merge-request))))))
+  (gitlab-read--read-id 'merge-request (or prompt "Merge request: ")))
 
 ;;;###autoload
 (defun gitlab-read-work-item-iid (&optional prompt)
@@ -258,30 +346,7 @@ and its annotation holds the title and the state."
 PROMPT defaults to \"Work item: \".  A typed ID wins when the list
 holds no matching candidate.  A candidate is the whole %IID, and
 its annotation holds the title and the state."
-  (let* ((work-items (gitlab-work-item-list-cached))
-         (id-function
-          (lambda (work-item)
-            (format "%%%s" (gitlab-data-id-string
-                             (gitlab-data-field "iid" work-item)))))
-         (candidates (gitlab-read--candidates work-items id-function))
-         (completion-extra-properties
-          (list :category 'gitlab-work-item
-                :annotation-function
-                (gitlab-read--annotator
-                 candidates
-                 (lambda (work-item)
-                   (format "%s  [%s]"
-                           (gitlab-data-field-string "title" work-item)
-                           (gitlab-data-field-string "state" work-item))))
-                :display-sort-function #'gitlab-read--sort-by-number))
-         (input (completing-read (or prompt "Work item: ")
-                                 (mapcar #'car candidates)
-                                 nil nil nil
-                                 'gitlab-read-work-item-history)))
-    (gitlab-read--selected
-     input candidates
-     (lambda (work-item)
-       (gitlab-data-id-string (gitlab-data-field "iid" work-item))))))
+  (gitlab-read--read-id 'work-item (or prompt "Work item: ")))
 
 ;;;###autoload
 (defun gitlab-read-pipeline-id (&optional prompt)
@@ -289,30 +354,7 @@ its annotation holds the title and the state."
 PROMPT defaults to \"Pipeline: \".  A typed ID wins when the list
 holds no matching candidate.  A candidate is the whole #ID, and
 its annotation holds the status and the ref."
-  (let* ((pipelines (gitlab-pipeline-list-cached))
-         (id-function
-          (lambda (pipeline)
-            (format "#%s" (gitlab-data-id-string
-                           (gitlab-data-field "id" pipeline)))))
-         (candidates (gitlab-read--candidates pipelines id-function))
-         (completion-extra-properties
-          (list :category 'gitlab-pipeline
-                :annotation-function
-                (gitlab-read--annotator
-                 candidates
-                 (lambda (pipeline)
-                   (format "%s  %s"
-                           (gitlab-data-field-string "status" pipeline)
-                           (gitlab-data-field-string "ref" pipeline))))
-                :display-sort-function #'gitlab-read--sort-by-number))
-         (input (completing-read (or prompt "Pipeline: ")
-                                 (mapcar #'car candidates)
-                                 nil nil nil
-                                 'gitlab-read-pipeline-history)))
-    (gitlab-read--selected
-     input candidates
-     (lambda (pipeline)
-       (gitlab-data-id-string (gitlab-data-field "id" pipeline))))))
+  (gitlab-read--read-id 'pipeline (or prompt "Pipeline: ")))
 
 ;;;###autoload
 (defun gitlab-read-job-id (&optional prompt)
@@ -325,28 +367,11 @@ the name, the stage and the status."
   (let* ((pipeline-id (gitlab-read-pipeline-id "Pipeline of the job: "))
          (data (gitlab-pipeline-show pipeline-id))
          (jobs (gitlab-data-field "jobs" data))
-         (id-function
-          (lambda (job)
-            (gitlab-data-id-string (gitlab-data-field "id" job))))
-         (candidates (gitlab-read--candidates jobs id-function))
-         (completion-extra-properties
-          (list :category 'gitlab-job
-                :annotation-function
-                (gitlab-read--annotator
-                 candidates
-                 (lambda (job)
-                   (format "%s  %s  %s"
-                           (gitlab-data-field-string "name" job)
-                           (gitlab-data-field-string "stage" job)
-                           (gitlab-data-field-string "status" job))))
-                :display-sort-function #'gitlab-read--sort-by-number))
-         (input (completing-read (or prompt "Job: ")
-                                 (mapcar #'car candidates)
-                                 nil nil nil
-                                 'gitlab-read-job-history)))
-    (gitlab-read--selected
-     input candidates
-     (lambda (job) (gitlab-data-id-string (gitlab-data-field "id" job))))))
+         (collection
+          (gitlab-read--collection
+           'job nil
+           (lambda (_context) jobs))))
+    (gitlab-read--read-id 'job (or prompt "Job: ") collection)))
 
 (provide 'gitlab-read)
 

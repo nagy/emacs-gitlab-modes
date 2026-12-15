@@ -215,6 +215,29 @@ item at point; c copies its identifier and w opens its web page."
   (setq-local gitlab-list--rows-function #'gitlab-work-item--rows)
   (list-mode-init))
 
+(defun gitlab-work-item--open-list (context)
+  "Display the work item table for CONTEXT.
+CONTEXT is a plist with :all, :repository and :scope."
+  (let* ((all (plist-get context :all))
+         (repository (plist-get context :repository))
+         (scope (plist-get context :scope))
+         (arguments (if all
+                        (cons "--all" gitlab-work-item-list-arguments)
+                      gitlab-work-item-list-arguments)))
+    (if scope
+        (gitlab-list--show
+         gitlab-work-item-list-buffer-name
+         #'gitlab-work-item-list-mode
+         (lambda ()
+           (setq-local gitlab-list--arguments arguments))
+         scope)
+      (let ((gitlab-repository (or repository gitlab-repository)))
+        (gitlab-list--show
+         gitlab-work-item-list-buffer-name
+         #'gitlab-work-item-list-mode
+         (lambda ()
+           (setq-local gitlab-list--arguments arguments)))))))
+
 ;;;###autoload
 (defun gitlab-list-work-items (&optional all)
   "Display the work items of the current project.
@@ -225,16 +248,11 @@ without a project context prompts for the project, because neither a
 Git remote nor `gitlab-repository' names one."
   (interactive "P")
   (let ((repository (unless (gitlab-git-context)
-                      (gitlab-read-repository)))
-        (arguments (if all
-                       (cons "--all" gitlab-work-item-list-arguments)
-                     gitlab-work-item-list-arguments)))
-    (let ((gitlab-repository (or repository gitlab-repository)))
-      (gitlab-list--show
-       gitlab-work-item-list-buffer-name
-       #'gitlab-work-item-list-mode
-       (lambda ()
-         (setq-local gitlab-list--arguments arguments))))))
+                      (gitlab-read-repository))))
+    (list-collection-display-list
+     (gitlab-read--collection 'work-item
+                              #'gitlab-work-item--open-list)
+     (list :all all :repository repository))))
 
 ;;;###autoload
 (defun gitlab-list-group-work-items (&optional all)
@@ -246,16 +264,11 @@ With prefix argument ALL, include closed work items by adding --all
 to the glab arguments."
   (interactive "P")
   (let ((group (gitlab-read-group
-                nil (and (eq gitlab--scope 'group) gitlab--context)))
-        (arguments (if all
-                       (cons "--all" gitlab-work-item-list-arguments)
-                     gitlab-work-item-list-arguments)))
-    (gitlab-list--show
-     gitlab-work-item-list-buffer-name
-     #'gitlab-work-item-list-mode
-     (lambda ()
-       (setq-local gitlab-list--arguments arguments))
-     (cons 'group group))))
+                nil (and (eq gitlab--scope 'group) gitlab--context))))
+    (list-collection-display-list
+     (gitlab-read--collection 'work-item
+                              #'gitlab-work-item--open-list)
+     (list :all all :scope (cons 'group group)))))
 
 ;;; Detail
 
@@ -302,24 +315,30 @@ project is unknown."
     (format "*GitLab Work Item %%%s*" iid)))
 
 ;;;###autoload
-(defun gitlab-display-work-item (iid &optional repository)
+(defun gitlab-display-work-item (&optional iid repository)
   "Display the work item with IID in its own buffer.
 IID is the project-scoped number, with or without a leading %, or a
 full identifier such as group/project%12.  REPOSITORY names the
 project and the instance of the work item, and it defaults to the
 repository part of IID, to the project of the current directory or
 to the set `gitlab-repository'.  A work item of another project
-opens in its own buffer."
-  (interactive (list (gitlab-read-work-item-iid)))
-  (let* ((split (gitlab-data-identifier-split
-                 'work-item (gitlab-data-id-string iid)))
-         (iid (cdr split))
-         (repository (or repository (car split))))
-    (when (string-prefix-p "%" iid)
-      (setq iid (substring iid 1)))
-    (gitlab--show-detail #'gitlab-work-item--buffer-name
-                         #'gitlab-work-item-mode
-                         iid repository)))
+opens in its own buffer.  Interactively, IID is read with
+completion from the cached list."
+  (interactive)
+  (if iid
+      (let* ((split (gitlab-data-identifier-split
+                     'work-item (gitlab-data-id-string iid)))
+             (iid (cdr split))
+             (repository (or repository (car split))))
+        (when (string-prefix-p "%" iid)
+          (setq iid (substring iid 1)))
+        (gitlab--show-detail #'gitlab-work-item--buffer-name
+                             #'gitlab-work-item-mode
+                             iid repository))
+    (list-collection-display
+     (gitlab-read--collection 'work-item
+                              #'gitlab-work-item--open-list)
+     "Work item: ")))
 
 (provide 'gitlab-work-item)
 
