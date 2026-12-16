@@ -258,19 +258,13 @@ Do not enable this mode directly: enable `gitlab-evil-mode'."
   :group 'gitlab
   :lighter nil)
 
-(defun gitlab-evil--key-sequence (key)
-  "Return the key sequence of KEY.
-KEY is a key string or a key vector, so a `[remap COMMAND]' entry
-passes through unchanged."
-  (declare (pure t) (side-effect-free t))
-  (if (vectorp key) key (key-parse key)))
-
 (defun gitlab-evil--bind (state mode keys)
   "Bind STATE's evil keys for MODE from the KEYS list."
   (apply #'evil-define-minor-mode-key state mode
          (mapcan (lambda (binding)
-                   (list (gitlab-evil--key-sequence (car binding))
-                         (cdr binding)))
+                   (let ((key (car binding)))
+                     (list (if (vectorp key) key (key-parse key))
+                           (cdr binding))))
                  keys)))
 
 (gitlab-evil--bind 'normal 'gitlab-evil-detail-mode gitlab-evil-detail-keys)
