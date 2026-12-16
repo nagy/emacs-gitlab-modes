@@ -177,16 +177,11 @@ segment of its web URL, `:url-paths' the path segments that name a
 browsable object of the kind, and `:group-collection' whether the
 kind has a page for a group collection.")
 
-(defun gitlab-data--kind-descriptor (kind)
-  "Return the descriptor of KIND, or nil."
-  (declare (side-effect-free t))
-  (alist-get kind gitlab-data-kind-descriptors))
-
 (defun gitlab-data--kind-property (kind property &optional default)
   "Return a field of KIND named PROPERTY, or DEFAULT.
 Signal `gitlab-error' when KIND has no descriptor."
   (declare (side-effect-free t))
-  (let ((descriptor (gitlab-data--kind-descriptor kind)))
+  (let ((descriptor (alist-get kind gitlab-data-kind-descriptors)))
     (unless descriptor
       (signal 'gitlab-error
               (list (format "Unknown GitLab kind: %S" kind))))
@@ -331,16 +326,12 @@ variable is nil."
 
 ;;; Backend dispatch
 
-(defun gitlab--api-not-implemented ()
-  "Signal that the native API backend has no implementation yet."
-  (signal 'gitlab-backend-error
-          (list "The api backend is not implemented; set gitlab-backend to cli")))
-
 (defmacro gitlab--with-backend (cli-form)
   "Evaluate CLI-FORM for the cli backend, or signal for another one."
   `(pcase gitlab-backend
      ('cli ,cli-form)
-     ('api (gitlab--api-not-implemented))
+     ('api (signal 'gitlab-backend-error
+                   (list "The api backend is not implemented; set gitlab-backend to cli")))
      (_ (signal 'gitlab-backend-error
                 (list (format "Unknown gitlab-backend: %S" gitlab-backend))))))
 

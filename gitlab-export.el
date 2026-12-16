@@ -133,12 +133,6 @@ line through `gitlab-export--array-lines'."
      (gitlab-export--json-text gitlab--last-data))
     (t (user-error "This GitLab buffer has no data yet")))))
 
-(defun gitlab-export--mode ()
-  "Return the major mode of the JSON export buffer.
-Use `js-json-mode' when the library is present and
-`fundamental-mode' otherwise."
-  (if (require 'js nil t) 'js-json-mode 'fundamental-mode))
-
 (defvar-local gitlab-export--source nil
   "Buffer that holds the GitLab view of the current export.")
 
@@ -151,7 +145,7 @@ copies the `list-buffers-directory' of SOURCE, keeps SOURCE for
 Two buffers then show one identifier in `list-buffers', because an
 export is a snapshot of its source and not a second object."
   (with-current-buffer buffer
-    (funcall (gitlab-export--mode))
+    (funcall (if (require 'js nil t) 'js-json-mode 'fundamental-mode))
     (gitlab--use-project-directory
      (with-current-buffer source (gitlab-cli-directory-of))
      (with-current-buffer source

@@ -754,13 +754,6 @@ stored notes without another request."
          (with-current-buffer buffer
            (gitlab--set-error error)))))))
 
-(defun gitlab-merge-request--approve-done (buffer iid context)
-  "Report in BUFFER that the user approved merge request IID in CONTEXT.
-Fetch BUFFER again, so the new approval state shows."
-  (message "Approved %s"
-           (gitlab-data-identifier 'merge-request iid context))
-  (gitlab--refresh-after-write buffer))
-
 ;;;###autoload
 (defun gitlab-approve-merge-request ()
   "Approve the merge request at point on behalf of the current user.
@@ -789,16 +782,10 @@ header line of a GitLab buffer and in the echo area elsewhere."
           (gitlab-merge-request-approve-async
            iid
            (lambda (_text)
-             (gitlab-merge-request--approve-done buffer iid context))
+             (message "Approved %s" identifier)
+             (gitlab--refresh-after-write buffer))
            (lambda (error)
              (gitlab--report-error buffer error))))))))
-
-(defun gitlab-merge-request--merge-done (buffer iid context)
-  "Report in BUFFER that the user merged merge request IID in CONTEXT.
-Fetch BUFFER again, so the new state shows."
-  (message "Merged %s"
-           (gitlab-data-identifier 'merge-request iid context))
-  (gitlab--refresh-after-write buffer))
 
 ;;;###autoload
 (defun gitlab-merge-merge-request ()
@@ -826,7 +813,8 @@ line of a GitLab buffer and in the echo area elsewhere."
           (gitlab-merge-request-merge-async
            iid
            (lambda (_text)
-             (gitlab-merge-request--merge-done buffer iid context))
+             (message "Merged %s" identifier)
+             (gitlab--refresh-after-write buffer))
            (lambda (error)
              (gitlab--report-error buffer error))))))))
 

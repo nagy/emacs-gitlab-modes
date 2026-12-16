@@ -1309,13 +1309,6 @@ front of the first cell."
         (unless value (forward-char 1)))
       value)))
 
-(defun gitlab--section-at (position)
-  "Return the detail section at POSITION, or nil.
-A buffer that does not derive from `gitlab-detail-mode' answers nil,
-because it holds no section tree."
-  (and (derived-mode-p 'gitlab-detail-mode)
-       (magit-section-at position)))
-
 (defun gitlab--line-identity ()
   "Return the identity of the line of point, or nil.
 The identity is a cons of a kind and a value: `row' and the key
@@ -1343,7 +1336,8 @@ identity of its row.  A buffer without a section falls back to the
 identity of the line and to the distance from it, so a buffer that
 holds no tree keeps point the same way."
   (let ((position (or position (point))))
-    (or (when-let* ((section (gitlab--section-at position)))
+    (or (when-let* ((section (and (derived-mode-p 'gitlab-detail-mode)
+                                  (magit-section-at position))))
           (list :section section
                 :line (- (line-number-at-pos position)
                          (line-number-at-pos (oref section start)))
@@ -1795,11 +1789,6 @@ field name and a list column name."
    (replace-regexp-in-string " " "_" (format "%s" key))
    gitlab-date-fields))
 
-(defun gitlab--id-field-p (key)
-  "Return non-nil when KEY names an identifier field."
-  (declare (side-effect-free t))
-  (gitlab--field-name-p key gitlab-id-fields))
-
 (defun gitlab--field-name-p (key names)
   "Return non-nil when KEY names a field of the list NAMES.
 KEY is a symbol or a string, and the comparison ignores case."
@@ -1815,27 +1804,12 @@ KEY is a symbol or a string, and the comparison ignores case."
   (declare (side-effect-free t))
   (gitlab--field-name-p key gitlab-author-fields))
 
-(defun gitlab--branch-field-p (key)
-  "Return non-nil when KEY names a branch or a ref field."
-  (declare (side-effect-free t))
-  (gitlab--field-name-p key gitlab-branch-fields))
-
-(defun gitlab--tag-field-p (key)
-  "Return non-nil when KEY names a field that a tag flag can mark."
-  (declare (side-effect-free t))
-  (gitlab--field-name-p key gitlab-tag-fields))
-
 (defun gitlab--tag-flag-p (value)
   "Return non-nil when VALUE is a true flag.
 JSON false decodes to `:false', so a plain truth test would read a
 false flag as true."
   (declare (pure t) (side-effect-free t))
   (and value (not (eq value :false))))
-
-(defun gitlab--tag-p (data)
-  "Return non-nil when the `tag' flag of DATA marks a tag."
-  (declare (side-effect-free t))
-  (gitlab--tag-flag-p (gitlab-data-field "tag" data)))
 
 (defun gitlab--draft-p (data)
   "Return non-nil when DATA is a draft merge request."
@@ -1862,10 +1836,12 @@ that the `tag' flag of DATA marks a tag takes `gitlab-tag'."
    ((and (stringp value) (gitlab--status-face value)))
    ((gitlab--status-face (symbol-name key)))
    ((gitlab--author-field-p key) 'gitlab-author)
-   ((and (gitlab--tag-field-p key) (gitlab--tag-p data)) 'gitlab-tag)
-   ((gitlab--branch-field-p key) 'gitlab-branch)
+   ((and (gitlab--field-name-p key gitlab-tag-fields)
+         (gitlab--tag-flag-p (gitlab-data-field "tag" data)))
+    'gitlab-tag)
+   ((gitlab--field-name-p key gitlab-branch-fields) 'gitlab-branch)
    ((gitlab--date-field-p key) 'gitlab-date)
-   ((gitlab--id-field-p key) 'gitlab-id)
+   ((gitlab--field-name-p key gitlab-id-fields) 'gitlab-id)
    ((eq key 'title) 'gitlab-title)
    (t nil)))
 
@@ -2135,12 +2111,6 @@ the URL, because they name the object that the reader sees."
         (when-let* ((object (gitlab--url-object url)))
           (append object '(url))))))
 
-(defun gitlab--object-id (kind value)
-  "Return the ID text of KIND for VALUE, without a leading sigil.
-A list cell writes a pipeline as #ID and a merge request as !IID."
-  (declare (pure t) (side-effect-free t))
-  (cdr (gitlab-data-identifier-split kind (gitlab-data-id-string value))))
-
 (defun gitlab--object-at-point (&optional kind)
   "Return (KIND ID CONTEXT SOURCE) of the GitLab object at point, or nil.
 KIND, when non-nil, names the wanted kind.  A target of another
@@ -2148,7 +2118,9 @@ kind signals a user error, because a silent fallback would act on a
 different object than point names."
   (when-let* ((object (gitlab--point-object)))
     (let ((object-kind (car object))
-          (id (gitlab--object-id (car object) (nth 1 object)))
+          (id (cdr (gitlab-data-identifier-split
+                    (car object)
+                    (gitlab-data-id-string (nth 1 object)))))
           (context (nth 2 object))
           (source (nth 3 object)))
       (when (and kind (not (eq object-kind kind)))
@@ -2523,11 +2495,6 @@ does not display the buffer."
 
 ;;; List mode
 
-(defun gitlab--init-list-buffer ()
-  "Prepare the current buffer as a GitLab list buffer."
-  (gitlab--init-display-buffer 'list)
-  (setq-local truncate-lines t))
-
 (defun gitlab-list--show (buffer mode &optional setup scope)
   "Show the list BUFFER in MODE and refresh it.
 BUFFER is the name to use when no display buffer holds the
@@ -2594,19 +2561,12 @@ the value of the identity column, which that column compares."
   data
   number)
 
-(defun gitlab-list--id-of-key (key)
-  "Return the plain identifier that the row key KEY carries.
-A parent row keys on the identifier itself, and a child row keys on
-a cons of its parent and itself, so the hash of a commit row and
-the ID of a job row are the cdr of the key."
-  (declare (pure t) (side-effect-free t))
-  (if (consp key) (cdr key) key))
-
 (defun gitlab-list--row-id (row)
   "Return the plain identifier of the list ROW."
   (declare (side-effect-free t))
   (or (gitlab-list-row-id row)
-      (gitlab-list--id-of-key (list-row-key row))))
+      (let ((key (list-row-key row)))
+        (if (consp key) (cdr key) key))))
 
 (defun gitlab-list--parent-id (row)
   "Return the identifier of the parent row of ROW, or nil."
@@ -2713,7 +2673,7 @@ other than a detail buffer.  The mode wires `auto-revert-mode'
 through `list-mode-stale-function' and the revert of the library."
   :group 'gitlab
   :interactive nil
-  (gitlab--init-list-buffer)
+  (gitlab--init-display-buffer 'list)
   (setq-local list-mode-refresh-function #'gitlab-list--refresh)
   (setq-local list-mode-stale-function #'gitlab--buffer-stale-p)
   (setq-local thing-at-point-provider-alist

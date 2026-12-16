@@ -1618,12 +1618,6 @@ and minutes only when needed."
       (format "%dm %d%ss" minutes secs fraction))
      (t (format "%d%ss" secs fraction)))))
 
-(defun gitlab-job-log--escape-mode-line (text)
-  "Return TEXT with every percent sign doubled.
-The mode line reads a percent sign as the start of a substitution."
-  (declare (pure t) (side-effect-free t))
-  (replace-regexp-in-string "%" "%%" text t t))
-
 (defun gitlab-job-log--total-span ()
   "Return the count and the duration of the whole trace as a cons.
 The count holds the trace lines with a timestamp, and the duration
@@ -1697,8 +1691,8 @@ line.  The helper rebuilds the format only when the text changes,
 because `post-command-hook' runs it after every command."
   (setq gitlab-job-log--mode-line-state
         (gitlab-job-log--mode-line-signature))
-  (let ((text (gitlab-job-log--escape-mode-line
-               (gitlab-job-log--mode-line-text))))
+  (let ((text (replace-regexp-in-string
+               "%" "%%" (gitlab-job-log--mode-line-text) t t)))
     (unless (equal text gitlab-job-log--mode-line-cache)
       (setq gitlab-job-log--mode-line-cache text)
       (setq mode-line-format
