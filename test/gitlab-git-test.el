@@ -125,8 +125,8 @@ The macro deletes the repository afterwards."
              (commit (car (plist-get info :commits))))
         (should (equal 1 (plist-get info :total)))
         (should (equal 1 (length (plist-get info :commits))))
-        (should (equal "second" (alist-get 'subject commit)))
-        (should (equal "Test" (alist-get 'author commit)))
+        (should (equal "second" (gitlab-commit-subject commit)))
+        (should (equal "Test" (gitlab-commit-author commit)))
         (should (equal (plist-get info :base) (cdr repo)))
         (should (equal 40 (length (plist-get info :head))))))))
 
@@ -152,6 +152,21 @@ The macro deletes the repository afterwards."
       (setq-local gitlab-cli-directory (car repo))
       (let ((data (gitlab-git-tests--data (cdr repo))))
         (should-not (gitlab-git-merge-request-commits "8" data))))))
+
+(ert-deftest gitlab-git-diff-refs-sha-without-diff-refs ()
+  "A merge request without diff refs yields no diff commit."
+  (should-not (gitlab-git--diff-refs-sha
+               (gitlab-merge-request-from-json
+                '((iid . 7) (target_branch . "main") (sha . "abc")))
+               "base_sha")))
+
+(ert-deftest gitlab-git-merge-request-range-tolerates-nil-data ()
+  "A local merge request ref works while the answer data is nil."
+  (skip-unless (executable-find "git"))
+  (gitlab-git-tests--with-repo repo
+    (with-temp-buffer
+      (setq-local gitlab-cli-directory (car repo))
+      (should-not (gitlab-git-merge-request-range "7" nil)))))
 
 (ert-deftest gitlab-git-merge-request-head-sha ()
   "The head of the answer wins over a local ref and names the commit."
@@ -343,7 +358,7 @@ answer carries the newer head."
                  (commits (plist-get
                            (gitlab-git-merge-request-commits "7" data)
                            :commits))
-                 (middle (alist-get 'sha (nth 1 commits))))
+                 (middle (gitlab-commit-sha (nth 1 commits))))
             (gitlab-git-show-changes "7" data (list middle))
             (should (equal middle captured))))))))
 
@@ -428,9 +443,9 @@ buffer."
       (let* ((data (gitlab-git-tests--data (cdr repo)))
              (info (gitlab-git-merge-request-commits "7" data))
              (commits (plist-get info :commits))
-             (newest (alist-get 'sha (nth 0 commits)))
-             (middle (alist-get 'sha (nth 1 commits)))
-             (oldest (alist-get 'sha (nth 2 commits)))
+             (newest (gitlab-commit-sha (nth 0 commits)))
+             (middle (gitlab-commit-sha (nth 1 commits)))
+             (oldest (gitlab-commit-sha (nth 2 commits)))
              (range (gitlab-git-commit-selection-range
                      (list middle oldest))))
         (should (equal middle (car range)))
@@ -468,8 +483,8 @@ buffer."
             (let* ((info (gitlab-git-merge-request-commits
                           "7" gitlab--last-data))
                    (commits (plist-get info :commits))
-                   (middle (alist-get 'sha (nth 1 commits)))
-                   (oldest (alist-get 'sha (nth 2 commits))))
+                   (middle (gitlab-commit-sha (nth 1 commits)))
+                   (oldest (gitlab-commit-sha (nth 2 commits))))
               (gitlab-git-tests--select-commits middle oldest)
               (should (equal (list middle oldest)
                              (gitlab-merge-request--region-commits)))))
@@ -490,8 +505,8 @@ buffer."
             (let* ((info (gitlab-git-merge-request-commits
                           "7" gitlab--last-data))
                    (commits (plist-get info :commits))
-                   (middle (alist-get 'sha (nth 1 commits)))
-                   (oldest (alist-get 'sha (nth 2 commits)))
+                   (middle (gitlab-commit-sha (nth 1 commits)))
+                   (oldest (gitlab-commit-sha (nth 2 commits)))
                    (captured 'none))
               (gitlab-git-tests--select-commits middle oldest)
               (cl-letf (((symbol-function 'gitlab-git-show-changes)
@@ -516,8 +531,8 @@ buffer."
             (let* ((info (gitlab-git-merge-request-commits
                           "7" gitlab--last-data))
                    (commits (plist-get info :commits))
-                   (middle (alist-get 'sha (nth 1 commits)))
-                   (oldest (alist-get 'sha (nth 2 commits)))
+                   (middle (gitlab-commit-sha (nth 1 commits)))
+                   (oldest (gitlab-commit-sha (nth 2 commits)))
                    (captured 'none))
               (gitlab-git-tests--select-commits middle oldest)
               (cl-letf (((symbol-function 'gitlab-git-show-log)
@@ -537,8 +552,8 @@ buffer."
              (commits (plist-get (gitlab-git-merge-request-commits
                                   "7" data)
                                  :commits))
-             (middle (alist-get 'sha (nth 1 commits)))
-             (oldest (alist-get 'sha (nth 2 commits)))
+             (middle (gitlab-commit-sha (nth 1 commits)))
+             (oldest (gitlab-commit-sha (nth 2 commits)))
              (range (gitlab-git-commit-selection-range (list middle oldest)))
              (captured 'none))
         (cl-letf (((symbol-function 'gitlab-git--ensure-magit) #'ignore)
@@ -595,8 +610,8 @@ decoded merge request answers."
           (should (eq 'gitlab-date (get-text-property 0 'face (aref cells 6))))
           (should (equal (format "https://gitlab.com/group/project/-/commit/%s"
                                  sha)
-                         (gitlab-data-field
-                          "web_url" (gitlab-list-row-data row)))))))))
+                         (gitlab-object-web-url
+                          (gitlab-list-row-data row)))))))))
 
 
 (ert-deftest gitlab-merge-request-children-note-rows ()
@@ -694,8 +709,8 @@ decoded merge request answers."
              (commit (car (list-row-children (car rows)))))
         (should (equal (format "https://gitlab.com/group/project/-/commit/%s"
                                sha)
-                       (gitlab-data-field
-                        "web_url" (gitlab-list-row-data commit))))
+                       (gitlab-object-web-url
+                        (gitlab-list-row-data commit))))
         (should (equal sha (gitlab-list-row-id commit)))
         (should (equal (cons "7" sha) (list-row-key commit)))))))
 

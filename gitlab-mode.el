@@ -283,7 +283,6 @@
      :group-bookmark-label "GitLab Group Merge Requests"
      :description "Merge request !%s"
      :completion gitlab-merge-request-list-cached
-     :completion-field "iid"
      :list-visit t)
     (work-item
      :property gitlab-work-item-iid
@@ -296,7 +295,6 @@
      :group-bookmark-label "GitLab Group Work Items"
      :description "Work item %%%s"
      :completion gitlab-work-item-list-cached
-     :completion-field "iid"
      :list-visit t)
     (pipeline
      :property gitlab-pipeline-id
@@ -308,7 +306,6 @@
      :list-bookmark-label "GitLab Pipelines"
      :description "Pipeline #%s"
      :completion gitlab-pipeline-list-cached
-     :completion-field "id"
      :list-visit t)
     (job
      :property gitlab-job-id
@@ -1026,39 +1023,15 @@ the context, so the helper reads no Git remote again."
                       gitlab--id
                       gitlab--context)))))
 
-(defun gitlab--status-state (data)
-  "Return the status text of the decoded object DATA."
-  (declare (side-effect-free t))
-  (let ((status (gitlab-data-field "status" data)))
-    (and (stringp status) status)))
-
-(defun gitlab--transitional-state-p (state)
-  "Return non-nil when STATE still changes without user action."
-  (declare (side-effect-free t))
-  (and (stringp state)
-       (cl-some (lambda (name) (string-equal-ignore-case name state))
-                gitlab-transitional-states)))
-
 (defun gitlab--transitional-p (data)
   "Return non-nil when DATA holds a status that still changes.
-DATA is one decoded object or a list of decoded objects."
+DATA is one model object, a raw answer or a list of them."
   (declare (side-effect-free t))
   (cond
-   ((gitlab-data-alist-p data)
-    (gitlab--transitional-state-p (gitlab--status-state data)))
-   ((listp data)
-    (cl-some (lambda (row)
-               (and (gitlab-data-alist-p row)
-                    (gitlab--transitional-state-p
-                     (gitlab--status-state row))))
-             data))
+   ((gitlab-data-alist-p data) (gitlab-object-transitional-p data))
+   ((gitlab-model-object-p data) (gitlab-object-transitional-p data))
+   ((listp data) (cl-some #'gitlab-object-transitional-p data))
    (t nil)))
-
-(defun gitlab--final-state-p (state)
-  "Return non-nil when STATE cannot change without a user action."
-  (declare (side-effect-free t))
-  (and (stringp state)
-       (not (gitlab--transitional-state-p state))))
 
 (defun gitlab--settled-p ()
   "Return non-nil when the current buffer needs no polling.
@@ -1066,16 +1039,9 @@ A pipeline buffer is settled when the pipeline status is final
 and every job status is final too.  A list buffer is never
 settled, because a new merge request or pipeline can arrive."
   (and (eq gitlab--kind 'pipeline)
-       (gitlab-data-alist-p gitlab--last-data)
-       (gitlab--final-state-p
-        (gitlab--status-state gitlab--last-data))
-       (let ((jobs (gitlab-data-field "jobs" gitlab--last-data)))
-         (or (not (listp jobs))
-             (cl-every (lambda (job)
-                         (and (gitlab-data-alist-p job)
-                              (gitlab--final-state-p
-                               (gitlab--status-state job))))
-                       jobs)))))
+       gitlab--last-data
+       (gitlab-object-settled-p
+        (gitlab-pipeline-from-json gitlab--last-data))))
 
 (defun gitlab--refresh-delay ()
   "Return seconds to wait before the next automatic refresh.
@@ -1609,6 +1575,12 @@ a value already."
 (defun gitlab--format-object (object)
   "Return a readable one-line form of the decoded OBJECT."
   (declare (side-effect-free t))
+  (let ((object (gitlab-object-raw object)))
+    (gitlab--format-raw-object object)))
+
+(defun gitlab--format-raw-object (object)
+  "Return a readable one-line form of the raw decoded OBJECT."
+  (declare (side-effect-free t))
   (let ((username (gitlab-data-field "username" object))
         (name (gitlab-data-field "name" object))
         (title (gitlab-data-field "title" object))
@@ -1653,6 +1625,7 @@ a value already."
    ((null value) "-")
    ((stringp value) (if (string-empty-p value) "-" value))
    ((numberp value) (number-to-string value))
+   ((gitlab-model-object-p value) (gitlab--format-object value))
    ((gitlab-data-alist-p value) (gitlab--format-object value))
    ((listp value)
     (if value
@@ -1685,10 +1658,16 @@ buffer, and fontification removes a plain `face' property."
 (defun gitlab--format-author (value)
   "Return author VALUE as display text with the `gitlab-author' face.
 The name takes `gitlab-author' and the account name takes
-`gitlab-id'.  VALUE is a decoded user object, a plain name, or
-nil.  `gitlab-show-author-username' decides whether the account
-name follows the name."
+`gitlab-id'.  VALUE is a user object, a decoded user alist, a
+plain name, or nil.  `gitlab-show-author-username' decides
+whether the account name follows the name."
   (declare (side-effect-free t))
+  (when (gitlab-user-p value)
+    (setq value (delq nil (list (and (gitlab-user-name value)
+                                    (cons 'name (gitlab-user-name value)))
+                               (and (gitlab-user-username value)
+                                    (cons 'username
+                                          (gitlab-user-username value)))))))
   (cond
    ((gitlab-data-alist-p value)
     (let ((name (gitlab-data-field "name" value))
@@ -1811,22 +1790,6 @@ false flag as true."
   (declare (pure t) (side-effect-free t))
   (and value (not (eq value :false))))
 
-(defun gitlab--draft-p (data)
-  "Return non-nil when DATA is a draft merge request."
-  (declare (side-effect-free t))
-  (gitlab--tag-flag-p (gitlab-data-field "draft" data)))
-
-(defun gitlab--conflict-p (data)
-  "Return non-nil when DATA holds a merge conflict.
-GitLab answers the `has_conflicts' flag with false unless
-`merge_status' reads `cannot_be_merged', so a status of
-`cannot_be_merged_recheck' also counts: it names a merge request
-that held a conflict before its last change."
-  (declare (side-effect-free t))
-  (or (gitlab--tag-flag-p (gitlab-data-field "has_conflicts" data))
-      (equal "cannot_be_merged_recheck"
-             (gitlab-data-field-string "merge_status" data))))
-
 (defun gitlab--field-value-face (key value &optional data)
   "Return the face for the value of field KEY holding VALUE.
 DATA is the object that holds KEY, when the caller has it.  A ref
@@ -1837,7 +1800,8 @@ that the `tag' flag of DATA marks a tag takes `gitlab-tag'."
    ((gitlab--status-face (symbol-name key)))
    ((gitlab--author-field-p key) 'gitlab-author)
    ((and (gitlab--field-name-p key gitlab-tag-fields)
-         (gitlab--tag-flag-p (gitlab-data-field "tag" data)))
+         (gitlab--tag-flag-p (gitlab-data-field
+                              "tag" (gitlab-object-raw data))))
     'gitlab-tag)
    ((gitlab--field-name-p key gitlab-branch-fields) 'gitlab-branch)
    ((gitlab--date-field-p key) 'gitlab-date)
@@ -1858,13 +1822,18 @@ DATA is the object that holds KEY, when the caller has it."
                (gitlab--nav-string value 'gitlab-url value "Open in the browser")
              (gitlab--format-value value)))
           ((and (memq key '(pipeline head_pipeline))
-                (gitlab-data-alist-p value))
-           (let ((id (gitlab-data-field "id" value))
-                 (status (gitlab-data-field "status" value)))
+                (or (gitlab-data-alist-p value)
+                    (gitlab-pipeline-ref-p value)))
+           (let* ((pipeline (gitlab-pipeline-ref-from-json value))
+                  (id (gitlab-pipeline-ref-id pipeline))
+                  (status (gitlab-pipeline-ref-status pipeline)))
              (if id
                  (gitlab--nav-string
-                  (format "#%s %s" id (or status "pipeline"))
-                  'gitlab-pipeline-id (gitlab-data-id-string id)
+                  (format "#%s %s" id
+                          (if (string-empty-p status)
+                              "pipeline"
+                            status))
+                  'gitlab-pipeline-id id
                   "Open the pipeline")
                (gitlab--format-value value))))
           ((gitlab--date-field-p key)
@@ -1956,7 +1925,8 @@ the rows of the group start below the name."
 KEYS selects and orders the fields, and nil keeps the JSON order.
 The whole line carries `gitlab-field' with the JSON key, so a
 command or a bookmark reaches the field from any column of it."
-  (let* ((keys (or keys (mapcar #'car data)))
+  (let* ((data (gitlab-object-raw data))
+         (keys (or keys (mapcar #'car data)))
          (labels (mapcar (lambda (key)
                            (concat (gitlab--field-label key) ":"))
                          keys))
@@ -2342,7 +2312,7 @@ buffer and on a list row."
   "Open the web page of the current object in a browser."
   (interactive nil gitlab-detail-mode)
   (let ((url (or (and gitlab--last-data
-                      (gitlab-data-field "web_url" gitlab--last-data))
+                      (gitlab-object-web-url gitlab--last-data))
                  (and gitlab--id
                       (gitlab-web-url gitlab--kind gitlab--id
                                       gitlab--context)))))
@@ -2693,7 +2663,7 @@ with the `web_url' field of the decoded row, so
 `thing-at-point', `browse-url-at-point' and every other caller
 that reads a URL work on a table row."
   (when-let* ((data (gitlab-list--data-at-point)))
-    (gitlab-data-field "web_url" data)))
+    (gitlab-object-web-url data)))
 
 (defun gitlab-list-open ()
   "Open the row at point, or the selected rows.

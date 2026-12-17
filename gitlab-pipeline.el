@@ -253,14 +253,15 @@ render.")
 
 (cl-defmethod list-row-cells ((row gitlab-pipeline-row) _columns)
   "Return the cells of the pipeline ROW."
-  (let* ((pipeline (gitlab-list-row-data row))
-         (status (gitlab-data-field-string "status" pipeline))
+  (let* ((pipeline (gitlab-pipeline-from-json
+                    (gitlab-list-row-data row)))
+         (status (gitlab-pipeline-status pipeline))
          (ref (gitlab--format-branch
-               (gitlab-data-field "ref" pipeline)
-               (gitlab-data-field "tag" pipeline)))
-         (source (gitlab-data-field-string "source" pipeline))
+               (gitlab-pipeline-ref pipeline)
+               (gitlab-pipeline-tag pipeline)))
+         (source (gitlab-pipeline-source pipeline))
          (updated (gitlab-list--date-cell
-                   (gitlab-data-field "updated_at" pipeline))))
+                   (gitlab-pipeline-updated-at pipeline))))
     (vector
      (gitlab-list--id-cell (gitlab-list-row-id row) 'gitlab-pipeline-id)
      (gitlab--propertize status (or (gitlab--status-face status)
@@ -280,10 +281,10 @@ meets a pipeline of the same number.")
 The five columns of the pipeline list read the job: the job ID,
 the status, the name, the stage and the finish time or the time
 that the job runs."
-  (let* ((job (gitlab-list-row-data row))
+  (let* ((job (gitlab-job-from-json (gitlab-list-row-data row)))
          (id (gitlab-list-row-id row))
-         (status (gitlab-data-field-string "status" job))
-         (name (gitlab-data-field-string "name" job)))
+         (status (gitlab-job-status job))
+         (name (gitlab-job-name job)))
     (vector
      (gitlab--nav-string (gitlab--propertize id 'gitlab-id)
                          'gitlab-job-id id
@@ -291,7 +292,7 @@ that the job runs."
      (gitlab--propertize status (or (gitlab--status-face status)
                                     'default))
      name
-     (gitlab-data-field-string "stage" job)
+     (gitlab-job-stage job)
      (gitlab-pipeline--job-time-cell job))))
 
 (cl-defmethod list-row-visit ((row gitlab-job-row))
@@ -300,7 +301,7 @@ The row names the pipeline that holds the job, so the log walks up
 without a request."
   (gitlab-display-job-log
    (gitlab-list-row-id row)
-   (gitlab-data-field-string "name" (gitlab-list-row-data row))
+   (gitlab-job-name (gitlab-job-from-json (gitlab-list-row-data row)))
    (gitlab-list--parent-id row)))
 
 (defun gitlab-pipeline--job-time-cell (job)
@@ -308,14 +309,15 @@ without a request."
 A job that ended shows the time of its end.  A job that still runs
 shows the time that it runs, so a reader sees the age of a slow job
 in the column that holds the pipeline time."
-  (let ((finished (gitlab-data-field "finished_at" job))
-        (status (gitlab-data-field-string "status" job)))
+  (let* ((job (gitlab-job-from-json job))
+         (finished (gitlab-job-finished-at job))
+         (status (gitlab-job-status job)))
     (cond
      ((and (stringp finished) (not (string-empty-p finished)))
       (gitlab-list--date-cell finished))
-     ((gitlab--transitional-state-p status)
+     ((gitlab-transitional-state-p status)
       (if-let* ((seconds (gitlab--elapsed-seconds
-                          (gitlab-data-field "started_at" job))))
+                          (gitlab-job-started-at job))))
           (gitlab--propertize (format "running %s"
                                       (gitlab--format-duration seconds))
                               'gitlab-date)
@@ -325,8 +327,8 @@ in the column that holds the pipeline time."
 (defun gitlab-pipeline--rows (data)
   "Return the list rows of pipeline DATA."
   (mapcar (lambda (pipeline)
-            (let ((id (gitlab-data-id-string
-                       (gitlab-data-field "id" pipeline))))
+            (let* ((pipeline (gitlab-pipeline-from-json pipeline))
+                   (id (or (gitlab-pipeline-id pipeline) "")))
               (gitlab-pipeline-row-create
                :key id
                :id id
@@ -518,7 +520,7 @@ here, because the print of an answer is no render."
                                :stale nil
                                :loaded t
                                :jobs (if (listp jobs)
-                                         (gitlab-pipeline--sort-jobs jobs)
+                                         (gitlab-job-list-from-json jobs)
                                        jobs))
     (gitlab-pipeline--show-jobs pipeline-id)))
 
@@ -562,7 +564,8 @@ when an answer went stale."
           (gone nil)
           (stale nil))
       (dolist (pipeline data)
-        (let ((id (gitlab-data-id-string (gitlab-data-field "id" pipeline))))
+        (let* ((pipeline (gitlab-pipeline-from-json pipeline))
+               (id (or (gitlab-pipeline-id pipeline) "")))
           (puthash id t seen)
           (let ((state (gitlab-pipeline--jobs-state id)))
             (when (and state
@@ -570,9 +573,8 @@ when an answer went stale."
                        (or (and (plist-get state :error) changed)
                            (and (plist-get state :loaded)
                                 (not (plist-get state :error))
-                                (gitlab--transitional-state-p
-                                 (gitlab-data-field-string
-                                  "status" pipeline)))))
+                                (gitlab-transitional-state-p
+                                 (gitlab-pipeline-status pipeline)))))
               (setq stale t)
               (gitlab-pipeline--jobs-set id :stale t :error nil)))))
       (maphash (lambda (id _state)
@@ -597,7 +599,8 @@ opening it opens the pipeline that holds the report."
 (defun gitlab-pipeline--job-rows (pipeline-id jobs)
   "Return the list rows of PIPELINE-ID, one per job of JOBS."
   (mapcar (lambda (job)
-            (let ((id (gitlab-data-id-string (gitlab-data-field "id" job))))
+            (let* ((job (gitlab-job-from-json job))
+                   (id (or (gitlab-job-id job) "")))
               (gitlab-job-row-create
                :key (cons pipeline-id id)
                :id id
@@ -660,28 +663,15 @@ Call SUCCESS with the decoded answer, or ERROR with a condition."
 (defun gitlab-pipeline--fields (data)
   "Return the pipeline detail field order of DATA without jobs."
   (declare (pure t) (side-effect-free t))
-  (delq 'jobs (mapcar #'car data)))
+  (delq 'jobs (mapcar #'car (gitlab-object-raw data))))
 
 (defun gitlab-pipeline--title (id data)
   "Return the title line of pipeline ID with DATA.
 ID is the object ID and DATA the decoded answer."
   (declare (side-effect-free t))
   (format "Pipeline #%s %s" (gitlab-data-id-string id)
-          (gitlab-data-field-string "status" data)))
-
-(defun gitlab-pipeline--sort-jobs (jobs)
-  "Return JOBS in creation order.
-GitLab answers the jobs array newest first.  The job ID grows with
-the creation time of the job, so a numeric sort of the IDs puts the
-oldest job at the top of the table.  The sort is stable and works
-on a copy, because a caller may still hold the answered array."
-  (declare (pure t) (side-effect-free t))
-  (sort (copy-sequence jobs)
-        (lambda (a b)
-          (< (string-to-number
-              (gitlab-data-id-string (gitlab-data-field "id" a)))
-             (string-to-number
-              (gitlab-data-id-string (gitlab-data-field "id" b)))))))
+          (gitlab-pipeline-status
+           (gitlab-pipeline-from-json data))))
 
 (defun gitlab-pipeline-insert-jobs ()
   "Insert the jobs of the current pipeline as a group section.
@@ -690,8 +680,8 @@ reader on a job row.  The oldest job comes first, because GitLab
 answers the jobs array newest first.  The duration column and the
 identifier column align their values to the right, as a printed
 table does."
-  (let ((jobs (gitlab-pipeline--sort-jobs
-               (gitlab-data-field "jobs" gitlab--buffer-data))))
+  (let ((jobs (gitlab-pipeline-job-list
+               (gitlab-pipeline-from-json gitlab--buffer-data))))
     (insert "\n")
     (magit-insert-section (gitlab-group "Jobs")
       (gitlab--insert-group-heading "Jobs")
@@ -714,12 +704,13 @@ button, so the mouse face covers the row without joining the rows
 above and below, and a click or a tooltip reaches the job from any
 cell.  The navigation properties stay on the whole row, so RET
 offers the job from any cell too."
-  (let* ((id (gitlab-data-id-string (gitlab-data-field "id" job)))
-         (status (gitlab-data-field-string "status" job))
-         (stage (gitlab-data-field-string "stage" job))
-         (name (gitlab-data-field-string "name" job))
+  (let* ((job (gitlab-job-from-json job))
+         (id (or (gitlab-job-id job) ""))
+         (status (gitlab-job-status job))
+         (stage (gitlab-job-stage job))
+         (name (gitlab-job-name job))
          (duration (gitlab--format-duration
-                    (gitlab-data-field "duration" job)))
+                    (gitlab-job-duration job)))
          (help (format "Job %s (%s)" name id))
          (status-cell (gitlab--propertize (format "%-12s" status)
                                           (or (gitlab--status-face status)
@@ -740,8 +731,8 @@ offers the job from any cell too."
   "Return the job rows of the current pipeline buffer in display order.
 Every entry is a cons of the job ID and the job name.  The table
 rows fix that order, so the table and the sibling commands never
-disagree.  The table lists the oldest job first, because
-`gitlab-pipeline--sort-jobs' sorts the answered array by job ID."
+disagree.  The table lists the oldest job first, because the
+domain job list sorts a pipeline's jobs by job ID."
   (save-excursion
     (goto-char (point-min))
     (let (entries)

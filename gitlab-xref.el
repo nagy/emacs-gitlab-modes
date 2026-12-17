@@ -65,6 +65,7 @@
 (require 'subr-x)
 (require 'xref)
 (require 'gitlab-data)
+(require 'gitlab-model)
 (require 'gitlab-mode)
 (require 'gitlab-merge-request)
 (require 'gitlab-work-item)
@@ -162,7 +163,6 @@ move the window configuration."
     (dolist (entry gitlab--kind-descriptors)
       (let* ((kind (car entry))
              (completion (gitlab--kind-property kind :completion))
-             (field (gitlab--kind-property kind :completion-field))
              (prefix (gitlab--kind-property kind :prefix)))
         (when completion
           (setq identifiers
@@ -174,8 +174,7 @@ move the window configuration."
                             prefix
                             (gitlab-data-identifier
                              kind
-                             (gitlab-data-id-string
-                              (gitlab-data-field field object))
+                             (gitlab-object-id kind object)
                              repository)))
                   (funcall completion)))))))
     identifiers))

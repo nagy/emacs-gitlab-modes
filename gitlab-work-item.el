@@ -125,18 +125,19 @@ items of many projects.  A project list keeps
   "Return the project context of WORK-ITEM, or nil.
 The `web_url' field names the project of the row, so a group list
 never reads the project from the buffer."
-  (when-let* ((url (gitlab-data-field "web_url" work-item)))
+  (when-let* ((item (gitlab-work-item-from-json work-item))
+              (url (gitlab-work-item-web-url item)))
     (nth 2 (gitlab--url-object url))))
 
 (defun gitlab-work-item--row-id (work-item)
   "Return the row ID of WORK-ITEM in the current list.
 A project list keeps the bare IID.  A group list writes the full
 identifier, so two projects that both hold %12 stay apart."
-  (let ((iid (gitlab-data-id-string
-              (gitlab-data-field "iid" work-item))))
+  (let* ((item (gitlab-work-item-from-json work-item))
+         (iid (or (gitlab-work-item-iid item) "")))
     (if (gitlab-work-item--group-p)
         (gitlab-data-identifier
-         'work-item iid (gitlab-work-item--row-context work-item))
+         'work-item iid (gitlab-work-item--row-context item))
       iid)))
 
 (cl-defstruct (gitlab-work-item-row (:include gitlab-list-row)
@@ -147,24 +148,25 @@ identifier, so two projects that both hold %12 stay apart."
   "Return the cells of the work item ROW.
 A group list puts the project of the row in the leftmost cell, and
 the IID cell keeps the full identifier as its navigation target."
-  (let* ((work-item (gitlab-list-row-data row))
+  (let* ((work-item (gitlab-work-item-from-json
+                     (gitlab-list-row-data row)))
          (id (gitlab-list-row-id row))
-         (iid (gitlab-data-field "iid" work-item))
+         (iid (gitlab-work-item-iid work-item))
          (type (gitlab--format-value
-                (gitlab-data-field "issue_type" work-item)))
-         (title (gitlab-data-field-string "title" work-item))
-         (state (gitlab-data-field-string "state" work-item))
+                (gitlab-work-item-issue-type work-item)))
+         (title (gitlab-work-item-title work-item))
+         (state (gitlab-work-item-state work-item))
          (author (gitlab--format-author
-                  (gitlab-data-field "author" work-item)))
+                  (gitlab-work-item-author work-item)))
          (labels (gitlab--format-labels
-                  (gitlab-data-field "labels" work-item)))
+                  (gitlab-work-item-labels work-item)))
          (updated (gitlab-list--date-cell
-                   (gitlab-data-field "updated_at" work-item))))
+                   (gitlab-work-item-updated-at work-item))))
     (vconcat
      (when (gitlab-work-item--group-p)
        (vector (or (gitlab-work-item--row-context work-item) "-")))
      (vector
-      (gitlab-list--id-cell (format "%%%s" (gitlab-data-id-string iid))
+      (gitlab-list--id-cell (format "%%%s" (or iid ""))
                             'gitlab-work-item-iid id)
       type
       title
@@ -177,14 +179,14 @@ the IID cell keeps the full identifier as its navigation target."
 (defun gitlab-work-item--rows (data)
   "Return the list rows of work item DATA."
   (mapcar (lambda (work-item)
-            (let ((id (gitlab-work-item--row-id work-item)))
+            (let* ((work-item (gitlab-work-item-from-json work-item))
+                   (id (gitlab-work-item--row-id work-item)))
               (gitlab-work-item-row-create
                :key id
                :id id
                :kind 'work-item
                :number (string-to-number
-                        (gitlab-data-id-string
-                         (gitlab-data-field "iid" work-item)))
+                        (or (gitlab-work-item-iid work-item) ""))
                :data work-item)))
           data))
 
@@ -280,7 +282,8 @@ Call SUCCESS with the decoded answer, or ERROR with a condition."
   "Return the title line of work item ID with DATA.
 ID is the object ID and DATA the decoded answer."
   (declare (side-effect-free t))
-  (let ((title (gitlab-data-field-string "title" data)))
+  (let ((title (gitlab-work-item-title
+                (gitlab-work-item-from-json data))))
     (format "%%%s %s" (gitlab-data-id-string id)
             (if (string-empty-p title) "(no title)" title))))
 

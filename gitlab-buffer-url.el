@@ -81,7 +81,7 @@ would cache a built URL before the authoritative web_url arrives."
                  (derived-mode-p 'gitlab-job-log-mode)))
     (if (derived-mode-p 'gitlab-detail-mode)
         (when gitlab--last-data
-          (or (gitlab-data-field "web_url" gitlab--last-data)
+          (or (gitlab-object-web-url gitlab--last-data)
               (gitlab-web-url gitlab--kind gitlab--id gitlab--context)))
       (gitlab-web-url gitlab--kind gitlab--id gitlab--context))))
 

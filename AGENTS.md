@@ -24,6 +24,8 @@ behavior of its options, keys and commands.
   group.
 - `gitlab-cli.el`: glab transport, arguments, project spelling, JSON
   decode, stream.
+- `gitlab-model.el`: domain structs, constructors, raw JSON field
+  helpers and derived domain facts.
 - `gitlab-data.el`: data entry points per resource, list cache, write
   entry points.
 - `gitlab-git.el`: local Git reads, the project context and the Magit
@@ -70,6 +72,7 @@ behavior of its options, keys and commands.
 One call chain, one direction:
 
     glab process -> gitlab-cli -> gitlab-data -> gitlab-mode
+                               |-> gitlab-model
                  -> resource family -> gitlab-modes
 
 ### Transport
@@ -77,12 +80,23 @@ One call chain, one direction:
 `gitlab-cli` owns the process, the argument list, the project spelling
 and the JSON decode.  It owns no cache and no display state.
 
+### Model
+
+`gitlab-model` owns the domain structs and their constructors, the raw
+JSON field helpers and the derived domain facts: status and
+transitional/settled state, merge request draft/conflict/head facts,
+pipeline job order and lookup, work item type and the raw answers.
+Constructors normalize JSON once at the data seam and keep the original
+alist in a `raw` slot, so unknown fields, field order and export stay
+intact.  The model holds no buffer, mode, face or process code and
+loads below both the data and display layers.
+
 ### Data
 
 `gitlab-data` owns one entry point per resource, the list cache and the
-write entry points.  It opens no buffer, reads no buffer-local variable
-and loads no mode library.  A consumer that requires it gets the data
-alone.
+write entry points.  Its reads return model objects or lists of them.
+It opens no buffer, reads no buffer-local variable and loads no mode
+library.  A consumer that requires it gets the data alone.
 
 ### Display
 
@@ -116,7 +130,7 @@ through `list-mode-set-rows`.  Nothing in this package sets
 `tabulated-list-format` or `tabulated-list-entries` by hand.
 
 A row type includes `gitlab-list-row`, which holds the resource kind,
-the plain identifier that `c` and a bookmark carry, the decoded answer
+the plain identifier that `c` and a bookmark carry, the model object
 and the number of an ID column.  The type answers `list-row-cells` and,
 when its row expands, `list-row-children`; `list-row-visit` opens the
 object of a detail buffer by default, and a child row that opens
@@ -142,7 +156,8 @@ out of the entry library.  Each one registers itself at its own load.
 ## Rules
 
 - Load direction runs down only.  `gitlab-cli` requires neither
-  `gitlab-data` nor `gitlab-mode`, and `gitlab-data` requires no mode
+  `gitlab-data`, `gitlab-model` nor `gitlab-mode`; `gitlab-model`
+  requires no data or mode library; and `gitlab-data` requires no mode
   library.
 - A mode never builds a glab command and never reads `gitlab-program`.
   Every read uses a data entry point, so the planned `api` backend
@@ -151,9 +166,12 @@ out of the entry library.  Each one registers itself at its own load.
   and a test use the synchronous one, a display buffer the
   asynchronous one.  A fetch function returns its process object, so
   `gitlab--kill-pending` cancels it.
-- JSON stays a raw alist with symbol keys.  Read it with
-  `gitlab-data-field` and merge a missing key with
-  `gitlab-data-set-field`.  `:false` is JSON false, nil is JSON null.
+- Transport and raw slots keep JSON as an alist with symbol keys.
+  Constructors read it with `gitlab-data-field` and merge a missing
+  key with `gitlab-data-set-field`; the data entry points return model
+  structs.  `:false` is JSON false, nil is JSON null.  Keep the
+  original alist in the `raw` slot so export and unknown fields
+  survive.
 - A write uses `gitlab--write` or `gitlab--write-async` with PARSE
   `text`.  It names its own CONTEXT and asks `yes-or-no-p` when the
   target sits outside the current detail buffer.

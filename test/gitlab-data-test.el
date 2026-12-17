@@ -49,25 +49,28 @@
   (gitlab-test-with-environment
    (let ((data (gitlab-merge-request-list)))
      (should (= 2 (length data)))
-     (should (equal 12 (gitlab-data-field "iid" (car data)))))))
+     (should (gitlab-merge-request-p (car data)))
+     (should (equal "12" (gitlab-merge-request-iid (car data)))))))
 
 (ert-deftest gitlab-merge-request-show ()
   "Fetch one merge request."
   (gitlab-test-with-environment
-   (let ((data (gitlab-merge-request-show 12)))
+   (let* ((data (gitlab-merge-request-show 12))
+          (pipeline (gitlab-merge-request-pipeline data)))
+     (should (gitlab-merge-request-p data))
      (should (equal "Add the export dialog"
-                    (gitlab-data-field "title" data)))
-     (should (equal "success"
-                    (gitlab-data-field "status"
-                                       (gitlab-data-field "pipeline" data)))))))
+                    (gitlab-merge-request-title data)))
+     (should (gitlab-pipeline-ref-p pipeline))
+     (should (equal "success" (gitlab-pipeline-ref-status pipeline))))))
 
 (ert-deftest gitlab-merge-request-notes ()
   "Fetch the notes of a merge request."
   (gitlab-test-with-environment
    (let ((notes (gitlab-merge-request-notes 12)))
      (should (= 2 (length notes)))
+     (should (gitlab-note-p (car notes)))
      (should (equal "Looks good to me."
-                    (gitlab-data-field "body" (car notes)))))))
+                    (gitlab-note-body (car notes)))))))
 
 (ert-deftest gitlab-pipeline-list-and-show ()
   "Fetch the pipeline list and one pipeline with its jobs."
@@ -75,19 +78,28 @@
    (let* ((pipelines (gitlab-pipeline-list))
           (pipeline (gitlab-pipeline-show 1001)))
      (should (= 2 (length pipelines)))
-     (should (equal "success" (gitlab-data-field "status" pipeline)))
-     (should (= 3 (length (gitlab-data-field "jobs" pipeline)))))))
+     (should (gitlab-pipeline-p (car pipelines)))
+     (should (gitlab-pipeline-p pipeline))
+     (should (equal "success" (gitlab-pipeline-status pipeline)))
+     (should (= 3 (length (gitlab-pipeline-job-list pipeline)))))))
 
 (ert-deftest gitlab-pipeline-jobs-fallback ()
   "When ci get omits jobs, fetch the jobs endpoint once."
   (gitlab-test-with-environment
    (let ((process-environment
           (cons "GITLAB_TEST_NO_JOBS=1" process-environment)))
-     (let ((pipeline (gitlab-pipeline-show 1001)))
-       (should (= 2 (length (gitlab-data-field "jobs" pipeline))))
-       (should (equal "unit-tests"
-                      (gitlab-data-field
-                       "name" (car (gitlab-data-field "jobs" pipeline)))))))))
+     (let* ((pipeline (gitlab-pipeline-show 1001))
+            (jobs (gitlab-pipeline-job-list pipeline)))
+       (should (= 2 (length jobs)))
+       (should (equal "unit-tests" (gitlab-job-name (car jobs))))))))
+
+(ert-deftest gitlab-pipeline-jobs-entry-point ()
+  "The jobs entry point returns normalized jobs and does not shadow the accessor."
+  (gitlab-test-with-environment
+   (let ((jobs (gitlab-pipeline-jobs "1001")))
+     (should (= 2 (length jobs)))
+     (should (gitlab-job-p (car jobs)))
+     (should (equal "unit-tests" (gitlab-job-name (car jobs)))))))
 
 (ert-deftest gitlab-job-trace ()
   "Fetch a job trace as text."
@@ -99,9 +111,10 @@
 (ert-deftest gitlab-job-pipeline-id ()
   "The job endpoint names the pipeline that holds the job."
   (gitlab-test-with-environment
-   (should (equal "unit-tests"
-                  (gitlab-data-field "name" (gitlab-job-show 5001))))
-   (should (equal "1001" (gitlab-job-pipeline-id 5001)))))
+   (let ((job (gitlab-job-show 5001)))
+     (should (gitlab-job-p job))
+     (should (equal "unit-tests" (gitlab-job-name job)))
+     (should (equal "1001" (gitlab-job-pipeline-id 5001))))))
 
 (ert-deftest gitlab-data-merge-request-group-arguments ()
   "A group list asks for the group, one page, and no repository."

@@ -36,10 +36,10 @@
 ;; repository bug tracker, so a future backend replaces this file's
 ;; private CLI functions and the modes stay unchanged.
 ;;
-;; JSON decodes to an alist with symbol keys.  Read a field with
-;; `gitlab-data-field'; it never normalizes keys, so raw data keeps
-;; the shape that glab prints.  `:false' is JSON false and nil is
-;; JSON null.
+;; JSON decodes to an alist with symbol keys.  The entry points build
+;; the model objects of `gitlab-model' from those answers, keeping the
+;; original alist in the `raw' slot so unknown fields, field order and
+;; JSON export survive.  `:false' is JSON false and nil is JSON null.
 ;;
 ;; The cache serves prompts, not display buffers.  Display buffers
 ;; fetch fresh data on every refresh; the cache answers repeated
@@ -63,6 +63,7 @@
 (require 'subr-x)
 (require 'gitlab-cli)
 (require 'gitlab-error)
+(require 'gitlab-model)
 
 (defcustom gitlab-backend 'cli
   "Transport that the data entry points use.
@@ -85,68 +86,6 @@ Org links use it to export a web URL when `gitlab-repository' is
 set."
   :type 'string
   :group 'gitlab)
-
-(defcustom gitlab-transitional-states
-  '("created" "waiting_for_resource" "preparing" "pending" "running"
-    "scheduled")
-  "Status values that still change without user action.
-A display buffer with one of these values polls faster than a
-buffer with a final status.  The comparison ignores case."
-  :type '(repeat string)
-  :group 'gitlab)
-
-;;; Field access
-
-(defun gitlab-data-alist-p (value)
-  "Return non-nil when VALUE is a non-empty alist.
-A JSON object decodes to an alist with symbol keys.  A JSON array
-of objects is a list of alists, not an alist."
-  (declare (pure t) (side-effect-free t))
-  (and (consp value)
-       (consp (car value))
-       (not (consp (caar value)))))
-
-(defun gitlab-data-field (name data &optional default)
-  "Return field NAME of the decoded JSON object DATA.
-NAME is a string or a symbol, compared as a symbol.  Return
-DEFAULT when DATA has no such field.  Nested objects stay
-alists; call this function again to read them."
-  (declare (side-effect-free t))
-  (let* ((key (if (symbolp name) name (intern name)))
-         (pair (and (consp data) (assq key data))))
-    (if pair (cdr pair) default)))
-
-(defun gitlab-data-set-field (name data value)
-  "Set field NAME of the decoded JSON object DATA to VALUE.
-Return DATA.  A missing field is appended."
-  (let* ((key (if (symbolp name) name (intern name)))
-         (pair (and (consp data) (assq key data))))
-    (if pair
-        (setcdr pair value)
-      (setq data (nconc data (list (cons key value))))))
-  data)
-
-(defun gitlab-data-field-string (name data &optional default)
-  "Return field NAME of DATA as a string.
-A nil field returns DEFAULT, which defaults to the empty string."
-  (declare (side-effect-free t))
-  (let ((value (gitlab-data-field name data)))
-    (cond
-     ((null value) (or default ""))
-     ((stringp value) value)
-     ((numberp value) (number-to-string value))
-     ((eq value :false) "false")
-     ((eq value t) "true")
-     (t (format "%s" value)))))
-
-(defun gitlab-data-id-string (id)
-  "Return ID as a string suitable for a glab argument.
-ID is a number, a string or a symbol."
-  (declare (pure t) (side-effect-free t))
-  (cond
-   ((stringp id) id)
-   ((numberp id) (number-to-string id))
-   (t (format "%s" id))))
 
 ;;; Identifiers
 
@@ -408,8 +347,10 @@ and tests; display buffers use `gitlab-merge-request-list-async'."
    (gitlab--with-scope
     scope
     (lambda ()
-      (gitlab-cli-request
-       (gitlab--cli-merge-request-list-arguments arguments scope))))))
+      (mapcar #'gitlab-merge-request-from-json
+              (gitlab-cli-request
+               (gitlab--cli-merge-request-list-arguments
+                arguments scope)))))))
 
 (defun gitlab-merge-request-list-async (success error &optional arguments scope)
   "Fetch the merge request list and deliver it to SUCCESS or ERROR.
@@ -421,14 +362,19 @@ of `group' and a context.  Return the process object."
     (lambda ()
       (gitlab-cli-request-async
        (gitlab--cli-merge-request-list-arguments arguments scope)
-       success error)))))
+       (lambda (data)
+         (funcall success
+                  (mapcar #'gitlab-merge-request-from-json data)))
+       error)))))
 
 (defun gitlab-merge-request-show (iid)
   "Return one merge request by IID.
 IID is the project-scoped number that the web interface writes
 as !123."
   (gitlab--with-backend
-   (gitlab-cli-request (gitlab--cli-merge-request-show-arguments iid))))
+   (gitlab-merge-request-from-json
+    (gitlab-cli-request
+     (gitlab--cli-merge-request-show-arguments iid)))))
 
 (defun gitlab-merge-request-show-async (iid success error)
   "Fetch merge request IID and deliver it to SUCCESS or ERROR.
@@ -436,14 +382,17 @@ Return the process object."
   (gitlab--with-backend
    (gitlab-cli-request-async
     (gitlab--cli-merge-request-show-arguments iid)
-    success error)))
+    (lambda (data)
+      (funcall success (gitlab-merge-request-from-json data)))
+    error)))
 
 (defun gitlab-merge-request-notes (iid)
   "Return the notes of merge request IID.
 The notes endpoint returns a JSON array in creation order."
   (gitlab--with-backend
-   (gitlab-cli-request
-    (gitlab--cli-merge-request-notes-arguments iid))))
+   (gitlab-note-list-from-json
+    (gitlab-cli-request
+     (gitlab--cli-merge-request-notes-arguments iid)))))
 
 (defun gitlab-merge-request-notes-async (iid success error)
   "Fetch the notes of merge request IID and deliver them.
@@ -452,7 +401,9 @@ process object."
   (gitlab--with-backend
    (gitlab-cli-request-async
     (gitlab--cli-merge-request-notes-arguments iid)
-    success error)))
+    (lambda (notes)
+      (funcall success (gitlab-note-list-from-json notes)))
+    error)))
 
 (defun gitlab--cli-merge-request-approve-arguments (iid)
   "Return the glab arguments that approve merge request IID."
@@ -540,8 +491,10 @@ and tests; display buffers use `gitlab-work-item-list-async'."
    (gitlab--with-scope
     scope
     (lambda ()
-      (gitlab-cli-request
-       (gitlab--cli-work-item-list-arguments arguments scope))))))
+      (mapcar #'gitlab-work-item-from-json
+              (gitlab-cli-request
+               (gitlab--cli-work-item-list-arguments
+                arguments scope)))))))
 
 (defun gitlab-work-item-list-async (success error &optional arguments scope)
   "Fetch the work item list and deliver it to SUCCESS or ERROR.
@@ -553,14 +506,19 @@ of `group' and a context.  Return the process object."
     (lambda ()
       (gitlab-cli-request-async
        (gitlab--cli-work-item-list-arguments arguments scope)
-       success error)))))
+       (lambda (data)
+         (funcall success
+                  (mapcar #'gitlab-work-item-from-json data)))
+       error)))))
 
 (defun gitlab-work-item-show (iid)
   "Return one work item by IID.
 IID is the project-scoped number that the web interface writes in a
 `/-/work_items/12' URL."
   (gitlab--with-backend
-   (gitlab-cli-request (gitlab--cli-work-item-show-arguments iid))))
+   (gitlab-work-item-from-json
+    (gitlab-cli-request
+     (gitlab--cli-work-item-show-arguments iid)))))
 
 (defun gitlab-work-item-show-async (iid success error)
   "Fetch work item IID and deliver it to SUCCESS or ERROR.
@@ -568,7 +526,9 @@ Return the process object."
   (gitlab--with-backend
    (gitlab-cli-request-async
     (gitlab--cli-work-item-show-arguments iid)
-    success error)))
+    (lambda (data)
+      (funcall success (gitlab-work-item-from-json data)))
+    error)))
 
 (defun gitlab-work-item-list-cached (&optional arguments scope)
   "Return the cached work item list, fetching it when stale.
@@ -610,8 +570,9 @@ ARGUMENTS holds extra glab flags.  This synchronous call serves
 prompts and tests; display buffers use
 `gitlab-pipeline-list-async'."
   (gitlab--with-backend
-   (gitlab-cli-request
-    (gitlab--cli-pipeline-list-arguments arguments))))
+   (mapcar #'gitlab-pipeline-from-json
+           (gitlab-cli-request
+            (gitlab--cli-pipeline-list-arguments arguments)))))
 
 (defun gitlab-pipeline-list-async (success error &optional arguments)
   "Fetch the pipeline list and deliver it to SUCCESS or ERROR.
@@ -619,7 +580,10 @@ ARGUMENTS holds extra glab flags.  Return the process object."
   (gitlab--with-backend
    (gitlab-cli-request-async
     (gitlab--cli-pipeline-list-arguments arguments)
-    success error)))
+    (lambda (data)
+      (funcall success
+               (mapcar #'gitlab-pipeline-from-json data)))
+    error)))
 
 (defun gitlab-pipeline-show (pipeline-id)
   "Return one pipeline by PIPELINE-ID, with its jobs when present.
@@ -628,12 +592,13 @@ endpoint and merge the array into the answer."
   (gitlab--with-backend
    (let ((data (gitlab-cli-request
                 (gitlab--cli-pipeline-show-arguments pipeline-id))))
-     (if (assq 'jobs data)
-         data
-       (gitlab-data-set-field
-        "jobs" data
-        (gitlab-cli-request
-         (gitlab--cli-pipeline-jobs-arguments pipeline-id)))))))
+     (gitlab-pipeline-from-json
+      (if (assq 'jobs data)
+          data
+        (gitlab-data-set-field
+         "jobs" data
+         (gitlab-cli-request
+          (gitlab--cli-pipeline-jobs-arguments pipeline-id))))))))
 
 (defun gitlab-pipeline-show-async (pipeline-id success error)
   "Fetch pipeline PIPELINE-ID and deliver it to SUCCESS or ERROR.
@@ -648,7 +613,8 @@ jobs request in the `gitlab-cli-follow-up' property, so
             (gitlab--cli-pipeline-show-arguments pipeline-id)
             (lambda (data)
               (if (assq 'jobs data)
-                  (funcall success data)
+                  (funcall success
+                           (gitlab-pipeline-from-json data))
                 (let ((jobs-process
                        (gitlab-cli-request-async
                         (gitlab--cli-pipeline-jobs-arguments pipeline-id)
@@ -657,7 +623,9 @@ jobs request in the `gitlab-cli-follow-up' property, so
                           ;; Two answers merged: no single glab text
                           ;; describes DATA.
                           (let ((gitlab-cli-response-text nil))
-                            (funcall success data)))
+                            (funcall success
+                                     (gitlab-pipeline-from-json
+                                      data))))
                         error)))
                   (when (and (processp process) (processp jobs-process))
                     (process-put process 'gitlab-cli-follow-up jobs-process))
@@ -668,8 +636,9 @@ jobs request in the `gitlab-cli-follow-up' property, so
 (defun gitlab-pipeline-jobs (pipeline-id)
   "Return the jobs of pipeline PIPELINE-ID."
   (gitlab--with-backend
-   (gitlab-cli-request
-    (gitlab--cli-pipeline-jobs-arguments pipeline-id))))
+   (gitlab-job-list-from-json
+    (gitlab-cli-request
+     (gitlab--cli-pipeline-jobs-arguments pipeline-id)))))
 
 (defun gitlab-pipeline-jobs-async (pipeline-id success error)
   "Fetch the jobs of pipeline PIPELINE-ID.
@@ -678,7 +647,9 @@ process object."
   (gitlab--with-backend
    (gitlab-cli-request-async
     (gitlab--cli-pipeline-jobs-arguments pipeline-id)
-    success error)))
+    (lambda (jobs)
+      (funcall success (gitlab-job-list-from-json jobs)))
+    error)))
 
 (defun gitlab-pipeline-list-cached (&optional arguments)
   "Return the cached pipeline list, fetching it when stale.
@@ -705,7 +676,8 @@ ARGUMENTS holds extra glab flags."
 The answer holds the `pipeline' object that owns the job, so a
 caller can name the parent pipeline of a job log."
   (gitlab--with-backend
-   (gitlab-cli-request (gitlab--cli-job-show-arguments job-id))))
+   (gitlab-job-from-json
+    (gitlab-cli-request (gitlab--cli-job-show-arguments job-id)))))
 
 (defun gitlab-job-show-async (job-id success error)
   "Fetch the details of JOB-ID and deliver them.
@@ -714,7 +686,9 @@ the process object."
   (gitlab--with-backend
    (gitlab-cli-request-async
     (gitlab--cli-job-show-arguments job-id)
-    success error)))
+    (lambda (data)
+      (funcall success (gitlab-job-from-json data)))
+    error)))
 
 (defun gitlab-job-pipeline-id (job-id)
   "Return the ID of the pipeline that holds JOB-ID, or nil.
@@ -722,11 +696,9 @@ The answer of the job endpoint names the pipeline, so a job log
 finds its parent without a stored ID.  The value is a string,
 ready for a glab argument.  A job without a pipeline field
 returns nil."
-  (let ((pipeline (gitlab-data-field "pipeline"
-                                     (gitlab-job-show job-id))))
-    (when pipeline
-      (let ((id (gitlab-data-field "id" pipeline)))
-        (and id (gitlab-data-id-string id))))))
+  (when-let* ((pipeline (gitlab-job-pipeline
+                         (gitlab-job-show job-id))))
+    (gitlab-pipeline-ref-id pipeline)))
 
 (defun gitlab-job-trace (job-id)
   "Return the complete trace of JOB-ID as text."

@@ -85,6 +85,7 @@
 (require 'subr-x)
 (require 'gitlab-cli)
 (require 'gitlab-data)
+(require 'gitlab-model)
 
 (declare-function magit-diff-arguments "magit-diff" (&optional mode))
 (declare-function magit-diff-range "magit-diff" (rev-or-range &optional args files))
@@ -350,11 +351,8 @@ refspec of the repository."
 A detail answer names it in the `head_sha' of `diff_refs' and in the
 `sha' field, and a list answer names the second alone."
   (declare (side-effect-free t))
-  (let* ((refs (gitlab-data-field "diff_refs" data))
-         (head (and refs (gitlab-data-field "head_sha" refs))))
-    (or (and (stringp head) (not (string-empty-p head)) head)
-        (let ((sha (gitlab-data-field-string "sha" data)))
-          (and (not (string-empty-p sha)) sha)))))
+  (when-let* ((request (gitlab-merge-request-from-json data)))
+    (gitlab-merge-request-head-sha request)))
 
 (defun gitlab-git--merge-request-head (iid data)
   "Return the local head commit of merge request IID in DATA, or nil.
@@ -429,30 +427,34 @@ remote-tracking branch, then as the branch of the same name."
          (holdings (make-hash-table :test #'equal))
          (behind (make-hash-table :test #'equal)))
     (dolist (request requests)
-      (let* ((iid (gitlab-data-id-string
-                   (gitlab-data-field "iid" request)))
-             (head (gitlab-git--merge-request-head iid request))
-             (ref (cdr (assoc iid refs)))
-             (target (gitlab-data-field-string "target_branch" request)))
-        (when (and head (not (string-empty-p target)))
-          (when-let* ((tip (gitlab-git--target-tip target remote)))
-            (let ((holding (or (gethash tip holdings)
-                               (puthash tip
-                                        (gitlab-git--holding-refs
-                                         tip directory)
-                                        holdings))))
-              (unless (gitlab-git--holds-tip-p tip head ref holding)
-                (puthash iid t behind)))))))
+      (when-let* ((request (gitlab-merge-request-from-json request))
+                  (iid (gitlab-merge-request-iid request))
+                  (target (gitlab-merge-request-target-branch request)))
+        (let ((head (gitlab-git--merge-request-head iid request))
+              (ref (cdr (assoc iid refs))))
+          (when (and head (not (string-empty-p target)))
+            (when-let* ((tip (gitlab-git--target-tip target remote)))
+              (let ((holding (or (gethash tip holdings)
+                                 (puthash tip
+                                          (gitlab-git--holding-refs
+                                           tip directory)
+                                          holdings))))
+                (unless (gitlab-git--holds-tip-p tip head ref holding)
+                  (puthash iid t behind))))))))
     behind))
 
 (defun gitlab-git--diff-refs-sha (data key)
   "Return the commit that DATA gives for KEY, or nil.
 KEY names a field of the nested diff_refs object."
-  (let* ((refs (gitlab-data-field "diff_refs" data))
-         (sha (and refs (gitlab-data-field key refs))))
-    (and (stringp sha)
-         (not (string-empty-p sha))
-         (gitlab-git--rev sha))))
+  (when-let* ((request (gitlab-merge-request-from-json data))
+              (refs (gitlab-merge-request-diff-refs request)))
+    (let ((sha (pcase key
+                 ("base_sha" (gitlab-diff-refs-base-sha refs))
+                 ("start_sha" (gitlab-diff-refs-start-sha refs))
+                 (_ nil))))
+      (and (stringp sha)
+           (not (string-empty-p sha))
+           (gitlab-git--rev sha)))))
 
 (defun gitlab-git--merge-base (head target)
   "Return the merge base of HEAD and TARGET, or nil."
@@ -491,13 +493,14 @@ selected commit is absent."
 The value is a cons of the head commit and the base commit, or nil
 when the checkout holds no head commit or no base object."
   (when-let* ((head (gitlab-git--merge-request-head iid data)))
-    (let ((base (or (gitlab-git--diff-refs-sha data "base_sha")
-                    (gitlab-git--diff-refs-sha data "start_sha")
-                    (when-let* ((target
-                                 (gitlab-data-field-string
-                                  "target_branch" data)))
-                      (unless (string-empty-p target)
-                        (gitlab-git--merge-base head target))))))
+    (let* ((request (gitlab-merge-request-from-json data))
+           (target (and request
+                        (gitlab-merge-request-target-branch request)))
+           (base (or (gitlab-git--diff-refs-sha request "base_sha")
+                     (gitlab-git--diff-refs-sha request "start_sha")
+                     (when target
+                       (unless (string-empty-p target)
+                         (gitlab-git--merge-base head target))))))
       (when base
         (cons head base)))))
 
@@ -510,11 +513,12 @@ LINE holds the five NUL separated fields that
   (pcase-let ((`(,sha ,short ,author ,date ,subject)
                (split-string line "\0")))
     (when (and sha short)
-      (list (cons 'sha sha)
-            (cons 'short short)
-            (cons 'author author)
-            (cons 'date date)
-            (cons 'subject subject)))))
+      (gitlab-commit-from-alist
+       (list (cons 'sha sha)
+             (cons 'short short)
+             (cons 'author author)
+             (cons 'date date)
+             (cons 'subject subject))))))
 
 (defun gitlab-git-merge-request-commits (iid data &optional limit)
   "Return the local commits of merge request IID in DATA.

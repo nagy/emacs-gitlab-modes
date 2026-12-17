@@ -74,6 +74,7 @@
 
 (require 'gitlab-error)
 (require 'gitlab-cli)
+(require 'gitlab-model)
 (require 'gitlab-data)
 (require 'gitlab-mode)
 (require 'gitlab-read)

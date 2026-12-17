@@ -214,32 +214,35 @@ character of the text."
 
 (defun gitlab-read--merge-request-annotation (object)
   "Return the completion annotation of merge request OBJECT."
-  (format "  %s  [%s]"
-          (gitlab-data-field-string "title" object)
-          (gitlab-data-field-string "state" object)))
+  (let ((object (gitlab-merge-request-from-json object)))
+    (format "  %s  [%s]"
+            (gitlab-merge-request-title object)
+            (gitlab-merge-request-state object))))
 
 (defun gitlab-read--work-item-annotation (object)
   "Return the completion annotation of work item OBJECT."
-  (format "  %s  [%s]"
-          (gitlab-data-field-string "title" object)
-          (gitlab-data-field-string "state" object)))
+  (let ((object (gitlab-work-item-from-json object)))
+    (format "  %s  [%s]"
+            (gitlab-work-item-title object)
+            (gitlab-work-item-state object))))
 
 (defun gitlab-read--pipeline-annotation (object)
   "Return the completion annotation of pipeline OBJECT."
-  (format "  %s  %s"
-          (gitlab-data-field-string "status" object)
-          (gitlab-data-field-string "ref" object)))
+  (let ((object (gitlab-pipeline-from-json object)))
+    (format "  %s  %s"
+            (gitlab-pipeline-status object)
+            (gitlab-pipeline-ref object))))
 
 (defun gitlab-read--job-annotation (object)
   "Return the completion annotation of job OBJECT."
-  (format "  %s  %s  %s"
-          (gitlab-data-field-string "name" object)
-          (gitlab-data-field-string "stage" object)
-          (gitlab-data-field-string "status" object)))
+  (let ((object (gitlab-job-from-json object)))
+    (format "  %s  %s  %s"
+            (gitlab-job-name object)
+            (gitlab-job-stage object)
+            (gitlab-job-status object))))
 
 (defconst gitlab-read--kinds
   '((merge-request
-     :field "iid"
      :sigil "!"
      :category gitlab-merge-request
      :history gitlab-read-merge-request-history
@@ -247,7 +250,6 @@ character of the text."
      :annotation gitlab-read--merge-request-annotation
      :display gitlab-display-merge-request)
     (work-item
-     :field "iid"
      :sigil "%"
      :category gitlab-work-item
      :history gitlab-read-work-item-history
@@ -255,7 +257,6 @@ character of the text."
      :annotation gitlab-read--work-item-annotation
      :display gitlab-display-work-item)
     (pipeline
-     :field "id"
      :sigil "#"
      :category gitlab-pipeline
      :history gitlab-read-pipeline-history
@@ -263,7 +264,6 @@ character of the text."
      :annotation gitlab-read--pipeline-annotation
      :display gitlab-display-pipeline)
     (job
-     :field "id"
      :sigil ""
      :category gitlab-job
      :history gitlab-read-job-history
@@ -271,9 +271,9 @@ character of the text."
      :annotation gitlab-read--job-annotation
      :display gitlab-display-job-log))
   "Completion declaration of each GitLab object kind.
-The table names the identifier field and sigil, the completion
-category and history, the cached row source, the annotation
-function and the display command of a kind.")
+The table names the sigil, the completion category and history,
+the cached row source, the annotation function and the display
+command of a kind.")
 
 (defun gitlab-read--kind-spec (kind)
   "Return the completion declaration of KIND."
@@ -282,9 +282,18 @@ function and the display command of a kind.")
 
 (defun gitlab-read--object-id (kind object)
   "Return the ID of KIND OBJECT."
-  (let ((spec (gitlab-read--kind-spec kind)))
-    (gitlab-data-id-string
-     (gitlab-data-field (plist-get spec :field) object))))
+  (gitlab-data-id-string
+   (pcase kind
+     ('merge-request
+      (gitlab-merge-request-iid
+       (gitlab-merge-request-from-json object)))
+     ('work-item
+      (gitlab-work-item-iid (gitlab-work-item-from-json object)))
+     ('pipeline
+      (gitlab-pipeline-id (gitlab-pipeline-from-json object)))
+     ('job
+      (gitlab-job-id (gitlab-job-from-json object)))
+     (_ (user-error "Unknown GitLab kind: %S" kind)))))
 
 (defun gitlab-read--object-label (kind object)
   "Return the completion label of KIND OBJECT."
@@ -366,7 +375,8 @@ candidate.  A candidate is the job ID, and its annotation holds
 the name, the stage and the status."
   (let* ((pipeline-id (gitlab-read-pipeline-id "Pipeline of the job: "))
          (data (gitlab-pipeline-show pipeline-id))
-         (jobs (gitlab-data-field "jobs" data))
+         (jobs (gitlab-pipeline-job-list
+                (gitlab-pipeline-from-json data)))
          (collection
           (gitlab-read--collection
            'job nil

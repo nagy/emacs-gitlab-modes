@@ -98,8 +98,8 @@ reads the same rows that the table prints."
            (forward-char 3)
            (should (equal "https://gitlab.example/group/project/-/merge_requests/13"
                           (thing-at-point 'url)))
-           (should (equal (gitlab-data-field
-                           "web_url" (gitlab-list--data-at-point))
+           (should (equal (gitlab-object-web-url
+                           (gitlab-list--data-at-point))
                           (thing-at-point 'url))))
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
@@ -245,11 +245,9 @@ reads the same rows that the table prints."
                     (lambda () (= 2 (length list-mode-rows)))))
            (goto-char (point-min))
            (forward-line 1)
-           (should (equal "13" (gitlab-data-id-string
-                                 (gitlab-data-field
-                                  "iid"
-                                  (gitlab-merge-request--target-data
-                                   "13" nil)))))
+           (should (equal "13" (gitlab-merge-request-iid
+                                 (gitlab-merge-request--target-data
+                                  "13" nil))))
            (should-not (gitlab-merge-request--target-data "99" nil)))
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
@@ -500,7 +498,7 @@ holds the head commit, so an unchanged row reads no Git ref twice.
                    (setq asked rows)
                    (make-hash-table))))
         (gitlab-merge-request--check-behind data))
-      (should (equal data asked)))))
+      (should (equal (mapcar #'gitlab-object-raw asked) data)))))
 
 (ert-deftest gitlab-merge-request-list-cells-draft-title ()
   "A draft merge request prints its title with the draft face."
@@ -629,7 +627,7 @@ runs of the neighbour rows into one block."
                                    (equal "Notes" (oref section value))))
                             (oref magit-root-section children))))
        (should group)
-       (should (equal '(31) (gitlab-test-section-children group)))
+       (should (equal '("31") (gitlab-test-section-children group)))
        (should (string-match-p "Looks good" (buffer-string)))))))
 
 (ert-deftest gitlab-merge-request-notes-author-face ()

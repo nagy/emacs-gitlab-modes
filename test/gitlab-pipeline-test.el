@@ -67,8 +67,8 @@
            (forward-char 3)
            (should (equal "https://gitlab.example/group/project/-/pipelines/1003"
                           (thing-at-point 'url)))
-           (should (equal (gitlab-data-field
-                           "web_url" (gitlab-list--data-at-point))
+           (should (equal (gitlab-object-web-url
+                           (gitlab-list--data-at-point))
                           (thing-at-point 'url))))
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
@@ -401,7 +401,8 @@ error needs no refresh of the whole table."
            (gitlab--refresh)
            (should (gitlab-test-wait
                     (lambda () (not gitlab--pending))))
-           (should (equal "success" (gitlab--status-state gitlab--last-data)))
+           (should (equal "success"
+                          (gitlab-pipeline-status gitlab--last-data)))
            (should-not (gitlab--buffer-stale-p)))
        (with-current-buffer buffer
          (set-buffer-modified-p nil))
@@ -1310,11 +1311,9 @@ The fixture answers the jobs newest first, as glab does."
   (let* ((jobs '(((id . 3) (name . "c"))
                  ((id . "20") (name . "b"))
                  ((id . 1) (name . "a"))))
-         (sorted (gitlab-pipeline--sort-jobs jobs)))
-    (should (equal '("a" "c" "b") (mapcar (lambda (job)
-                                               (gitlab-data-field-string
-                                                "name" job))
-                                             sorted)))
+         (sorted (gitlab-job-list-from-json jobs)))
+    (should (equal '("a" "c" "b")
+                   (mapcar #'gitlab-job-name sorted)))
     (should (equal 3 (gitlab-data-field "id" (car jobs))))))
 
 (ert-deftest gitlab-pipeline-job-log-sibling ()

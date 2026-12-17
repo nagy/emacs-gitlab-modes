@@ -43,11 +43,13 @@
   (gitlab-test-with-environment
    (let ((items (gitlab-work-item-list)))
      (should (= 2 (length items)))
+     (should (gitlab-work-item-p (car items)))
      (should (equal "Add the setup guide"
-                    (gitlab-data-field "title" (car items)))))
+                    (gitlab-work-item-title (car items)))))
    (let ((item (gitlab-work-item-show "21")))
-     (should (equal 21 (gitlab-data-field "iid" item)))
-     (should (equal "issue" (gitlab-data-field "issue_type" item))))))
+     (should (gitlab-work-item-p item))
+     (should (equal "21" (gitlab-work-item-iid item)))
+     (should (equal "issue" (gitlab-work-item-issue-type item))))))
 
 (ert-deftest gitlab-work-item-list-rows ()
   "The list renders every work item."

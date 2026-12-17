@@ -95,6 +95,17 @@ array."
        (not (and (consp (car data))
                  (atom (caar data))))))
 
+(defun gitlab-export--raw-object (data)
+  "Return DATA with every domain object replaced by its raw answer.
+A list of objects stays a list, so a table exports an array of
+objects and not an array of records."
+  (declare (side-effect-free t))
+  (cond
+   ((gitlab-model-object-p data) (gitlab-object-raw data))
+   ((gitlab-export--array-p data)
+    (mapcar #'gitlab-export--raw-object data))
+   (t data)))
+
 (defun gitlab-export--array-lines (text)
   "Return TEXT with one element of its top-level array per line.
 Encode every element on one line and indent it by two spaces.  Return
@@ -130,7 +141,8 @@ line through `gitlab-export--array-lines'."
           (not (string-blank-p gitlab--raw-text)))
      gitlab--raw-text)
     (gitlab--rendered
-     (gitlab-export--json-text gitlab--last-data))
+     (gitlab-export--json-text
+      (gitlab-export--raw-object gitlab--last-data)))
     (t (user-error "This GitLab buffer has no data yet")))))
 
 (defvar-local gitlab-export--source nil
