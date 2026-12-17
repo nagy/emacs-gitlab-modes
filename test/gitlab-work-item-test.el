@@ -147,6 +147,7 @@
                       buffer "Add the setup guide"))
              (with-current-buffer buffer
                (should (derived-mode-p 'gitlab-work-item-mode))
+               (should (derived-mode-p 'list-detail-mode))
                (should (equal "group/project%21" list-buffers-directory))
                (should (equal "*GitLab Work Item group/project%21*"
                               (buffer-name)))
@@ -155,14 +156,113 @@
                (should (string-match-p "Description:" (buffer-string)))
                (should (string-match-p "good first issue" (buffer-string)))
                (goto-char (point-min))
-               (should (re-search-forward
-                        "https://gitlab.example/group/project/-/work_items/21"
-                        nil t))
+               (should (re-search-forward "work_items/21" nil t))
+               (goto-char (match-beginning 0))
+               (should (url-p (list-value-at-point)))
                (should (equal "https://gitlab.example/group/project/-/work_items/21"
-                              (get-text-property (1- (point)) 'gitlab-url)))))
+                              (url-recreate-url (list-value-at-point))))
+               (let (browsed)
+                 (cl-letf (((symbol-function 'browse-url)
+                            (lambda (url &rest _arguments)
+                              (setq browsed url))))
+                   (gitlab-open-at-point))
+                 (should (equal "https://gitlab.example/group/project/-/work_items/21"
+                                browsed)))))
          (with-current-buffer buffer
            (set-buffer-modified-p nil))
          (kill-buffer buffer))))))
+
+(ert-deftest gitlab-work-item-detail-map-mode ()
+  "The work item detail buffer renders its map with title, faces and targets."
+  (gitlab-test-with-environment
+   (let ((gitlab-repository "group/project")
+         (buffer (generate-new-buffer "*GitLab work item map test*")))
+     (unwind-protect
+         (progn
+           (with-current-buffer buffer
+             (gitlab-work-item-mode)
+             (setq-local gitlab--id "21")
+             (setq-local gitlab--context "group/project")
+             (gitlab-work-item--render-map "21" (gitlab-work-item-show "21"))
+             (setq-local gitlab--last-data (gitlab-work-item-show "21"))
+             (let ((text (buffer-string)))
+               (should (string-match-p "Work Item:.*%21 Add the setup guide"
+                                       text))
+               (should (string-match-p "Description:.*Write a short setup guide"
+                                       text)))
+             (let ((sections (mapcar (lambda (section)
+                                       (oref section value))
+                                     (oref magit-root-section children))))
+               (should (equal '("Work Item" "Id" "Iid" "Project Id" "Title"
+                                "Description" "State" "Issue Type" "Author"
+                                "Assignees" "Labels" "Milestone"
+                                "Confidential" "Discussion Locked" "Due Date"
+                                "Weight" "Health Status" "User Notes Count"
+                                "Merge Requests Count" "Upvotes" "Downvotes"
+                                "Subscribed" "Moved To Id"
+                                "Service Desk Reply To" "Web Url" "References"
+                                "Time Stats" "Task Completion Status"
+                                "Created At" "Updated At" "Closed At"
+                                "Closed By")
+                              (mapcar #'car sections))))
+             (goto-char (point-min))
+             (search-forward "Work Item")
+             (should (eq 'list-detail-label
+                         (get-text-property (1- (point)) 'face)))
+             (search-forward "%21 Add the setup guide")
+             (should (eq 'gitlab-title
+                         (get-text-property (match-beginning 0) 'face)))
+             (goto-char (point-min))
+             (search-forward "State:")
+             (search-forward "opened")
+             (should (eq 'gitlab-status-opened
+                         (get-text-property (match-beginning 0) 'face)))
+             (goto-char (point-min))
+             (search-forward "Labels:")
+             (search-forward "docs")
+             (should (eq 'gitlab-label
+                         (get-text-property (match-beginning 0) 'face)))
+             (goto-char (point-min))
+             (search-forward "Updated At:")
+             (search-forward "2026-11-01")
+             (should (eq 'gitlab-date
+                         (get-text-property (match-beginning 0) 'face)))
+             (let ((names (mapcar #'car (gitlab--imenu-index))))
+               (should (equal "Work Item" (car names)))
+               (should (member "Title" names))
+               (should (member "Description" names))
+               (should (member "Web Url" names)))
+             (goto-char (point-min))
+             (search-forward "Description:")
+             (search-forward "Write")
+             (let ((line (line-number-at-pos))
+                   (column (- (point) (line-beginning-position))))
+               (gitlab--render)
+               (should (= line (line-number-at-pos)))
+               (should (= column
+                          (- (point) (line-beginning-position)))))
+             (goto-char (point-min))
+             (search-forward "Description:")
+             (beginning-of-line)
+             (magit-section-toggle (magit-current-section))
+             (should (oref (magit-current-section) hidden))
+             (gitlab--render)
+             (should (oref (magit-current-section) hidden))
+             (goto-char (point-min))
+             (search-forward "Description:")
+             (let ((record (funcall bookmark-make-record-function)))
+               (should (equal '(field "Description")
+                              (alist-get 'target record)))
+               (setq-local gitlab--target '(field "Description"))
+               (gitlab--apply-target)
+               (should (looking-at-p "Description:"))
+               (setq-local gitlab--target '(field . description))
+               (goto-char (point-min))
+               (gitlab--apply-target)
+               (should (looking-at-p "Description:")))))
+       (with-current-buffer buffer
+         (set-buffer-modified-p nil))
+       (kill-buffer buffer)))))
 
 (ert-deftest gitlab-work-item-display-command-parses-identifier ()
   "The display command takes an IID from a full identifier."
@@ -236,6 +336,38 @@
            (set-buffer-modified-p nil))
          (kill-buffer buffer))))))
 
+
+(ert-deftest gitlab-work-item-detail-reentry-keeps-tree ()
+  "Re-displaying an open work item buffer keeps its tree if the fetch fails."
+  (gitlab-test-with-environment
+   (let ((gitlab-repository "group/project"))
+     (let ((buffer (gitlab--prepare-detail
+                    #'gitlab-work-item--buffer-name
+                    #'gitlab-work-item-mode "21")))
+       (unwind-protect
+           (progn
+             (should (gitlab-work-item-tests--wait-for
+                      buffer "Add the setup guide"))
+             (with-current-buffer buffer
+               (should (> (length (oref magit-root-section children)) 0))
+               (let ((process-environment
+                      (cons "GITLAB_TEST_FAIL=1" process-environment)))
+                 (gitlab--prepare-detail
+                  #'gitlab-work-item--buffer-name
+                  #'gitlab-work-item-mode "21"))
+               (should (gitlab-test-wait
+                        (lambda ()
+                          (with-current-buffer buffer gitlab--last-error))))
+               (should (> (length (oref magit-root-section children)) 0))
+               (should list-detail-row)
+               (should (gitlab--imenu-index))
+               (goto-char (point-min))
+               (should (re-search-forward "work_items/21" nil t))
+               (goto-char (match-beginning 0))
+               (should (url-p (list-value-at-point)))))
+         (with-current-buffer buffer
+           (set-buffer-modified-p nil))
+         (kill-buffer buffer))))))
 
 (ert-deftest gitlab-work-item-detail-map ()
   "The detail map of the work item fixture keeps labels and values."

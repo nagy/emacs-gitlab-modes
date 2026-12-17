@@ -199,13 +199,14 @@
 ;;
 ;; One hook per buffer kind lists its inserters in display order:
 ;; `gitlab-detail-sections-hook',
-;; `gitlab-merge-request-sections-hook',
-;; `gitlab-work-item-sections-hook' and
-;; `gitlab-pipeline-sections-hook'.  A user reorders or drops a
-;; section through the option alone, and a package adds an inserter of
-;; its own.  TAB folds the section at point, 1 to 4 show that many
-;; levels, ^ goes to the parent section and M-n and M-p move between
-;; siblings.  A fold survives an automatic refresh.  Long lines wrap.
+;; `gitlab-merge-request-sections-hook' and
+;; `gitlab-pipeline-sections-hook'.  The work item detail buffer
+;; renders its detail map through `list-detail-render' instead and has
+;; no inserter hook.  A user reorders or drops a section through the
+;; option alone, and a package adds an inserter of its own.  TAB folds
+;; the section at point, 1 to 4 show that many levels, ^ goes to the
+;; parent section and M-n and M-p move between siblings.  A fold
+;; survives an automatic refresh.  Long lines wrap.
 ;; `magit-section-mode' strips text properties from a killed region,
 ;; so a copy holds the text alone and loses only the links.
 ;;
@@ -245,6 +246,7 @@
 (require 'goto-addr)
 (require 'json)
 (require 'list-mode)
+(require 'list-mode-detail)
 (require 'magit-section)
 (require 'seq)
 (require 'subr-x)
@@ -787,6 +789,12 @@ ID, or of `row' and a list row ID.  A bookmark jump stores it
 before the first fetch, and `gitlab--apply-target' moves point
 there after that render.")
 
+(defvar gitlab--old-root nil
+  "Section tree saved across a mode re-entry in `gitlab--prepare-buffer'.")
+
+(defvar gitlab--old-detail-row nil
+  "Detail row saved across a mode re-entry in `gitlab--prepare-buffer'.")
+
 (defvar gitlab--pending-target nil
   "Position target that the next display buffer must honor.
 A bookmark jump binds this variable around the display command,
@@ -1244,7 +1252,8 @@ target instead."
     (let ((inhibit-read-only t))
       (funcall (or gitlab--render-function #'gitlab--render-default)
                gitlab--id gitlab--last-data))
-    (when (derived-mode-p 'gitlab-detail-mode)
+    (when (and (derived-mode-p 'gitlab-detail-mode)
+               (null gitlab--render-function))
       ;; Show the fresh tree once, with the visibility cache off, so
       ;; the cache keeps only the sections that a reader folded.
       (let ((magit-section-cache-visibility nil))
@@ -2086,23 +2095,32 @@ The buffer-local `gitlab--sections-hook' names the inserters, and
   "Return the imenu name of SECTION.
 A section with a heading answers the text of that heading, because
 the heading carries the count or the status of the object.  A field
-section answers the label of its JSON key."
+section answers the label of its JSON key.  A list-detail section
+answers its key path."
   (pcase (oref section type)
     ((or 'gitlab-title 'gitlab-group)
      (string-trim
       (buffer-substring-no-properties (oref section start)
                                       (oref section content))))
-    (_ (gitlab--field-label (oref section value)))))
+    ('gitlab-field (gitlab--field-label (oref section value)))
+    (_ (let ((path (oref section value)))
+         (if (and (listp path) path)
+             (mapconcat #'list-detail--key-text path " / ")
+           (format "%s" path))))))
 
 (defun gitlab--imenu-index ()
   "Return an imenu index of the title, the groups and the field lines.
 The index walks the section tree, so a renderer adds no imenu entry
-of its own."
+of its own.  A list-detail section joins the index through its key
+path."
   (let (index)
     (magit-map-sections
      (lambda (section)
-       (when (memq (oref section type)
-                   '(gitlab-title gitlab-group gitlab-field))
+       (when (or (memq (oref section type)
+                       '(gitlab-title gitlab-group gitlab-field))
+                 (and (eq (oref section type) 'magit-section)
+                      (listp (oref section value))
+                      (oref section value)))
          (push (cons (gitlab--section-name section) (oref section start))
                index))))
     (sort index (lambda (a b) (< (cdr a) (cdr b))))))
@@ -2268,6 +2286,16 @@ a web URL opens the browser."
   (interactive "e" gitlab-detail-mode)
   (mouse-set-point event)
   (gitlab-open-at-point))
+
+(defun gitlab-mouse-visit-or-set-point (event)
+  "Visit the typed value under mouse EVENT, or only set point.
+A detail mode that renders no `list-detail-row' keeps plain mouse
+selection, so a click on a merge request or pipeline line sets point
+without asking for a row."
+  (interactive "e")
+  (mouse-set-point event)
+  (when (and list-detail-row (list-value-at-point))
+    (list-detail-visit-value)))
 
 (defun gitlab-go-to-parent ()
   "Open the view one level above the current GitLab buffer.
@@ -2453,24 +2481,30 @@ object through this layer."
     (setq-local auto-revert-verbose nil)
     (auto-revert-mode 1)))
 
-(define-derived-mode gitlab-detail-mode magit-section-mode "GitLab"
+(define-derived-mode gitlab-detail-mode list-detail-mode "GitLab"
   "Display one GitLab object in the current buffer.
 This is the base mode for merge request, work item and pipeline
-detail buffers.  It derives from `magit-section-mode', so the buffer
-is read-only, `q' buries it, `TAB' folds the section at point, `n'
-and `p' move between sections, `^' goes to the parent section and
-`1' to `4' show that many levels.
+detail buffers.  It derives from `list-detail-mode' and
+`magit-section-mode', so the buffer is read-only, `q' buries it,
+`TAB' folds the section at point, `n' and `p' move between sections,
+`^' goes to the parent section and `1' to `4' show that many levels.
 
-A derived mode sets `gitlab--fetch-function', `gitlab--sections-hook'
-and `gitlab--title-function', then the display command sets
-`gitlab--id' and calls `gitlab--refresh'.  The mode wires
-`auto-revert-mode' through `buffer-stale-function' and
-`revert-buffer-function', so the buffer keeps itself current
-without blocking Emacs."
+A derived mode sets `gitlab--fetch-function', then either renders
+through `gitlab--sections-hook' and `gitlab--title-function' or sets
+`gitlab--render-function' to print a `gitlab-detail-map' through
+`list-detail-render'.  The display command sets `gitlab--id' and
+calls `gitlab--refresh'.  The mode wires `auto-revert-mode' through
+`buffer-stale-function' and `revert-buffer-function', so the buffer
+keeps itself current without blocking Emacs."
   :group 'gitlab
   :interactive nil
   (gitlab--init-display-buffer)
+  (when gitlab--old-root
+    (setq-local magit-root-section gitlab--old-root))
+  (when gitlab--old-detail-row
+    (setq-local list-detail-row gitlab--old-detail-row))
   (gitlab--init-text-links)
+  (setq-local magit-section-highlight-current t)
   (setq-local imenu-create-index-function #'gitlab--imenu-index)
   (setq-local gitlab--sections-hook 'gitlab-detail-sections-hook)
   ;; A section records its start and its end as plain integers instead
@@ -2488,6 +2522,9 @@ without blocking Emacs."
 
 (define-key gitlab-detail-mode-map (kbd "RET") #'gitlab-open-at-point)
 (define-key gitlab-detail-mode-map (kbd "o") #'gitlab-open-other-window)
+(define-key gitlab-detail-mode-map (kbd "n") #'magit-section-forward)
+(define-key gitlab-detail-mode-map [mouse-1]
+  #'gitlab-mouse-visit-or-set-point)
 (define-key gitlab-detail-mode-map [mouse-2] #'gitlab-mouse-open-at-point)
 (define-key gitlab-detail-mode-map (kbd "C-c C-n") #'gitlab-next-sibling)
 (define-key gitlab-detail-mode-map (kbd "C-c C-p") #'gitlab-previous-sibling)
@@ -2541,7 +2578,13 @@ does not display the buffer."
                        (funcall name id context))))))
     (with-current-buffer target
       (funcall (or cleanup #'gitlab--kill-pending))
-      (let ((gitlab--pending-scope scope))
+      (let ((gitlab--pending-scope scope)
+            (gitlab--old-root
+             (and (derived-mode-p 'gitlab-detail-mode)
+                  (bound-and-true-p magit-root-section)))
+            (gitlab--old-detail-row
+             (and (derived-mode-p 'gitlab-detail-mode)
+                  (bound-and-true-p list-detail-row))))
         (funcall mode))
       (setq-local gitlab--origin-buffer origin)
       (gitlab--use-project-directory directory repository scope)
@@ -2899,6 +2942,12 @@ on the child itself."
    (t
     (or (when-let* ((job (get-text-property (point) 'gitlab-job-id)))
           (cons 'job job))
+        (when-let* ((section (and (bound-and-true-p list-detail-row)
+                                  (magit-current-section)))
+                    (path (oref section value)))
+          (and (listp path)
+               path
+               (cons 'field path)))
         (when-let* ((field (gitlab--field-at-point)))
           (cons 'field field))))))
 
@@ -2932,6 +2981,21 @@ scope, so a filtered table and a group table come back the same."
            (when target
              (list (cons 'target target)))))))
 
+(defun gitlab--goto-section-path (path)
+  "Move point to the section whose value is the key PATH.
+Return non-nil when such a section exists in the current section
+tree, and leave point unchanged otherwise."
+  (when (and path magit-root-section)
+    (let (found)
+      (magit-map-sections
+       (lambda (section)
+         (when (and (null found)
+                    (equal (oref section value) path))
+           (setq found section))))
+      (when found
+        (goto-char (oref found start))
+        t))))
+
 (defun gitlab--apply-target ()
   "Move point to `gitlab--target' and clear it.
 A bookmark jump stores the field line, job row or list row of the
@@ -2947,7 +3011,12 @@ meanwhile.  Return non-nil when a target was applied, so
     (let ((target gitlab--target))
       (setq gitlab--target nil)
       (pcase target
-        (`(field . ,name) (gitlab--goto-property 'gitlab-field name))
+        (`(field . ,name)
+         (cond
+          ((listp name) (gitlab--goto-section-path name))
+          ((gitlab--goto-property 'gitlab-field name))
+          (t (gitlab--goto-section-path
+              (list (gitlab--field-label name))))))
         (`(job . ,id) (gitlab--goto-property 'gitlab-job-id id))
         (`(row . ,path)
          ;; A record of an earlier release names the row ID alone.

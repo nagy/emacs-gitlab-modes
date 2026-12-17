@@ -105,9 +105,12 @@ row structs and the asynchronous refresh pipeline.  It also owns the
 point record, the faces, the buttons, the text links, the navigation
 and the bookmark records.  The `gitlab-detail-map` generic turns a
 domain struct into an ordered detail map of list-mode values, and
-each resource family implements the method for its own struct.  A
-resource family adds a mode body, a fetch function, a row type, an
-inserter hook and a buffer namer.
+each resource family implements the method for its own struct.
+`gitlab-detail-mode` derives from `list-detail-mode`; the work item
+detail mode renders its map through `list-detail-render`, while merge
+request and pipeline keep their custom section inserters.  A resource
+family adds a mode body, a fetch function, a row type, an inserter
+hook or detail renderer and a buffer namer.
 
 ### Collections
 

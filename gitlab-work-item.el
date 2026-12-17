@@ -36,8 +36,11 @@
 ;; `gitlab-work-item-mode' displays one work item per buffer and
 ;; `gitlab-work-item-list-mode' displays the collection.  Both refresh
 ;; themselves through the base modes of gitlab-mode.el.  The detail
-;; buffer renders every field of `glab issue view --output json' as a
-;; field table.
+;; buffer derives from `gitlab-detail-mode' and `list-detail-mode' and
+;; renders the `gitlab-detail-map' of the work item through
+;; `list-detail-render'.  Its title line is the first field, labeled
+;; Work Item, because `list-detail-mode' has no separate title API yet.
+;; Fields follow in JSON order, and a value prints on one line.
 ;;
 ;; The list columns are IID, Type, Title, State, Author, Labels and
 ;; Updated, and a group list puts the Project column first.  The row
@@ -77,16 +80,14 @@ only."
 
 (defcustom gitlab-work-item-sections-hook
   '(gitlab-insert-title gitlab-insert-fields)
-  "Functions that insert the sections of a work item buffer.
-`gitlab-detail-mode' runs the entries in order through
-`magit-run-section-hook'.  Remove an entry to drop a section, or
-move an entry to change the order of the sections.
-
-An entry takes no arguments and inserts through
-`magit-insert-section'.  It reads the decoded answer of the buffer
-from `gitlab--buffer-data'."
+  "Obsolete hook for work item detail sections.
+The work item detail buffer now renders its `gitlab-detail-map' through
+`list-detail-render', so this hook has no effect."
   :type '(repeat function)
   :group 'gitlab)
+(make-obsolete-variable 'gitlab-work-item-sections-hook
+                        "work item details render from `gitlab-detail-map'."
+                        "0.1.0")
 
 ;;; List
 
@@ -308,12 +309,44 @@ normalized slots of OBJECT where the struct holds them."
     (cons 'web_url (gitlab-work-item-web-url object)))
    (mapcar #'car (gitlab-object-raw object))))
 
+(cl-defstruct (gitlab-work-item-detail-row
+               (:include gitlab-list-row)
+               (:constructor gitlab-work-item-detail-row-create))
+  "Detail-row adapter for one work item detail buffer.
+The DATA slot of `gitlab-list-row' holds the `gitlab-work-item'
+struct.")
+
+(cl-defmethod list-row-details ((row gitlab-work-item-detail-row))
+  "Return the detail map of the work item of ROW.
+The work item title is the first field, because `list-detail-render'
+prints the map alone and has no separate title line."
+  (let* ((item (gitlab-work-item-from-json (gitlab-list-row-data row)))
+         (title (gitlab-work-item--title
+                 (or (gitlab-work-item-iid item) "") item)))
+    (cons (cons "Work Item"
+                (gitlab--propertize title 'gitlab-title))
+          (gitlab-detail-map item))))
+
+(defun gitlab-work-item--render-map (_id data)
+  "Render work item DATA through the list-mode detail renderer."
+  (let* ((item (gitlab-work-item-from-json data))
+         (id (or (gitlab-work-item-iid item) ""))
+         (row (gitlab-work-item-detail-row-create
+               :key id
+               :id id
+               :kind 'work-item
+               :number (string-to-number id)
+               :data item)))
+    (setq-local list-detail-row row)
+    (list-detail-render (list-row-details row))))
+
 (define-derived-mode gitlab-work-item-mode gitlab-detail-mode
   "GitLab Work Item"
   "Display one GitLab work item.
-A work item is an issue.  Every top-level field of the glab JSON
-answer appears in a field table.  RET opens the web page or the
-linked object at point."
+A work item is an issue.  The detail buffer prints its title as the
+first field and every top-level field of the glab JSON answer below
+it through the detail map of `list-detail-mode'.  RET opens the web
+page or the linked object at point."
   :group 'gitlab
   :interactive nil
   (setq-local gitlab--kind 'work-item)
@@ -325,8 +358,8 @@ linked object at point."
   (setq-local gitlab--sibling-open-function
               (lambda (id _name) (gitlab-display-work-item id)))
   (setq-local gitlab--fetch-function #'gitlab-work-item--fetch)
-  (setq-local gitlab--sections-hook 'gitlab-work-item-sections-hook)
-  (setq-local gitlab--title-function #'gitlab-work-item--title))
+  (setq-local gitlab--render-function #'gitlab-work-item--render-map)
+  (setq-local magit-section-highlight-current nil))
 
 (defun gitlab-work-item--buffer-name (iid &optional context)
   "Return the detail buffer name for work item IID.
