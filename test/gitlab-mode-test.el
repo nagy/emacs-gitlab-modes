@@ -1636,6 +1636,15 @@ order swaps the parents and never a child with its parent."
     (insert "no GitLab object here")
     (should-not (gitlab--object-at-point)))
   (with-temp-buffer
+    (insert (propertize
+             "web"
+             'list-value
+             (url-generic-parse-url
+              "https://gitlab.example.com/a/b/-/merge_requests/12")))
+    (goto-char (point-min))
+    (should (equal '(merge-request "12" "a/b@gitlab.example.com" url)
+                   (gitlab--object-at-point))))
+  (with-temp-buffer
     (insert (propertize "!12" 'gitlab-merge-request-iid "12"))
     (setq-local gitlab--context "group/project")
     (goto-char (point-min))

@@ -236,6 +236,67 @@
            (set-buffer-modified-p nil))
          (kill-buffer buffer))))))
 
+
+(ert-deftest gitlab-work-item-detail-map ()
+  "The detail map of the work item fixture keeps labels and values."
+  (gitlab-test-with-environment
+   (let* ((item (gitlab-work-item-show "21"))
+          (raw (gitlab-object-raw item))
+          (map (gitlab-detail-map item)))
+     (should (equal (mapcar (lambda (key) (gitlab--field-label key))
+                            (mapcar #'car raw))
+                    (mapcar #'car map)))
+     (should-not (cl-some (lambda (label) (string-suffix-p ":" label))
+                          (mapcar #'car map)))
+     (should (equal "no" (cdr (assoc "Confidential" map))))
+     (should (equal "-" (cdr (assoc "Discussion Locked" map))))
+     (should (equal "docs, good first issue"
+                    (cdr (assoc "Labels" map))))
+     (should (eq 'gitlab-label
+                 (get-text-property
+                  0 'face (cdr (assoc "Labels" map)))))
+     (should (eq 'gitlab-label
+                 (get-text-property
+                  6 'face (cdr (assoc "Labels" map)))))
+     (should (eq 'gitlab-author
+                 (get-text-property
+                  0 'face (cdr (assoc "Assignees" map)))))
+     (should (eq 'gitlab-status-opened
+                 (get-text-property 0 'face (cdr (assoc "State" map)))))
+     (should (eq 'gitlab-date
+                 (get-text-property 0 'face (cdr (assoc "Updated At" map)))))
+     (let ((closed (cdr (assoc "Closed At" map))))
+       (should (equal "-" closed))
+       (should (eq 'gitlab-date (get-text-property 0 'face closed))))
+     (let ((web (cdr (assoc "Web Url" map))))
+       (should (url-p web))
+       (should (equal "https://gitlab.example/group/project/-/work_items/21"
+                      (url-recreate-url web)))
+       (let ((expected "https://gitlab.example/group/project/-/work_items/21"))
+         (should (equal (if (fboundp 'buffer-url-pretty-print)
+                            (buffer-url-pretty-print expected)
+                          expected)
+                        (substring-no-properties
+                         (list-value--text-string web))))))
+     (let ((gitlab-show-author-username t))
+       (let ((author (cdr (assoc "Author"
+                                 (gitlab-detail-map item)))))
+         (should (equal "Alice (@alice)" author))
+         (should (eq 'gitlab-author (get-text-property 0 'face author)))
+         (should (eq 'gitlab-id (get-text-property 7 'face author)))))
+     (dolist (key (mapcar #'car raw))
+       (let* ((value (cdr (assoc (gitlab--field-label key) map)))
+              (expected (gitlab--format-field-value
+                         key (gitlab-data-field key raw) raw))
+              (text (list-value--text-string value)))
+         (if (url-p value)
+             (let ((plain (substring-no-properties expected)))
+               (should (equal (if (fboundp 'buffer-url-pretty-print)
+                                  (buffer-url-pretty-print plain)
+                                plain)
+                              (substring-no-properties text))))
+           (should (equal expected text))))))))
+
 (provide 'gitlab-work-item-tests)
 
 ;;; gitlab-work-item-test.el ends here

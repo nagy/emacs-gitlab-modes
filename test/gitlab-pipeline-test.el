@@ -1907,6 +1907,82 @@ the fold must not hide the newline above the next trace line."
   (should-not (command-modes #'gitlab-display-pipeline))
   (should-not (command-modes #'gitlab-display-job-log)))
 
+
+(ert-deftest gitlab-pipeline-detail-map ()
+  "The detail map of the pipeline fixture keeps labels and values."
+  (gitlab-test-with-environment
+   (let* ((pipeline (gitlab-pipeline-show "1001"))
+          (raw (gitlab-object-raw pipeline))
+          (keys (gitlab-pipeline--fields pipeline))
+          (map (gitlab-detail-map pipeline)))
+     (should (equal (mapcar (lambda (key) (gitlab--field-label key)) keys)
+                    (mapcar #'car map)))
+     (should-not (assoc "Jobs" map))
+     (should-not (cl-some (lambda (label) (string-suffix-p ":" label))
+                          (mapcar #'car map)))
+     (should (eq 'gitlab-status-success
+                 (get-text-property 0 'face (cdr (assoc "Status" map)))))
+     (should (eq 'gitlab-branch
+                 (get-text-property 0 'face (cdr (assoc "Ref" map)))))
+     (should (eq 'gitlab-date
+                 (get-text-property 0 'face (cdr (assoc "Updated At" map)))))
+     (should (equal "8m 42s" (cdr (assoc "Duration" map))))
+     (should (equal "1s" (cdr (assoc "Queued Duration" map))))
+     (should (equal "no" (cdr (assoc "Tag" map))))
+     (should (equal "no" (cdr (assoc "Archived" map))))
+     (should (equal "-" (cdr (assoc "Name" map))))
+     (let ((committed (cdr (assoc "Committed At" map))))
+       (should (equal "-" committed))
+       (should (eq 'gitlab-date (get-text-property 0 'face committed))))
+     (let ((web (cdr (assoc "Web Url" map))))
+       (should (url-p web))
+       (should (equal "https://gitlab.example/group/project/-/pipelines/1001"
+                      (url-recreate-url web)))
+       (let ((expected "https://gitlab.example/group/project/-/pipelines/1001"))
+         (should (equal (if (fboundp 'buffer-url-pretty-print)
+                            (buffer-url-pretty-print expected)
+                          expected)
+                        (substring-no-properties
+                         (list-value--text-string web))))))
+     (dolist (key keys)
+       (let* ((value (cdr (assoc (gitlab--field-label key) map)))
+              (expected (gitlab--format-field-value
+                         key (gitlab-data-field key raw) raw))
+              (text (list-value--text-string value)))
+         (if (url-p value)
+             (let ((plain (substring-no-properties expected)))
+               (should (equal (if (fboundp 'buffer-url-pretty-print)
+                                  (buffer-url-pretty-print plain)
+                                plain)
+                              (substring-no-properties text))))
+           (should (equal expected text))))))))
+
+(ert-deftest gitlab-job-detail-map ()
+  "The detail map of the job fixture keeps its pipeline link."
+  (gitlab-test-with-environment
+   (let* ((job (gitlab-job-show 5001))
+          (raw (gitlab-object-raw job))
+          (map (gitlab-detail-map job)))
+     (should (equal (mapcar (lambda (key) (gitlab--field-label key))
+                            (mapcar #'car raw))
+                    (mapcar #'car map)))
+     (should (equal "no" (cdr (assoc "Allow Failure" map))))
+     (let ((pipeline (cdr (assoc "Pipeline" map))))
+       (should (gitlab-detail-link-p pipeline))
+       (should (equal "#1001 success"
+                      (substring-no-properties
+                       (list-value--text-string pipeline))))
+       (should (equal "1001"
+                      (get-text-property
+                       0 'gitlab-pipeline-id
+                       (list-value--text-string pipeline))))))))
+
+(ert-deftest gitlab-pipeline-detail-map-empty-fields ()
+  "A pipeline whose raw answer holds only jobs maps no field."
+  (let ((pipeline (gitlab-pipeline-from-json
+                   '((jobs . (((id . 5001))))))))
+    (should-not (gitlab-detail-map pipeline))))
+
 (provide 'gitlab-pipeline-tests)
 
 ;;; gitlab-pipeline-test.el ends here

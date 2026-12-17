@@ -665,6 +665,48 @@ Call SUCCESS with the decoded answer, or ERROR with a condition."
   (declare (pure t) (side-effect-free t))
   (delq 'jobs (mapcar #'car (gitlab-object-raw data))))
 
+(cl-defmethod gitlab-detail-map ((object gitlab-pipeline))
+  "Return the ordered detail map of pipeline OBJECT without jobs.
+The field order follows the raw answer without the `jobs' array, and
+the values come from the normalized slots of OBJECT where the struct
+holds them."
+  (let ((raw (gitlab-pipeline-raw object)))
+    (gitlab--detail-map-entries
+     object
+     (list
+      (cons 'id (gitlab-pipeline-id object))
+      (cons 'status (gitlab-pipeline-status object))
+      (cons 'ref (gitlab-pipeline-ref object))
+      (cons 'tag (gitlab-data-field "tag" raw))
+      (cons 'source (gitlab-pipeline-source object))
+      (cons 'created_at (gitlab-pipeline-created-at object))
+      (cons 'updated_at (gitlab-pipeline-updated-at object))
+      (cons 'web_url (gitlab-pipeline-web-url object)))
+     (gitlab-pipeline--fields object))))
+
+(cl-defmethod gitlab-detail-map ((object gitlab-job))
+  "Return the ordered detail map of job OBJECT.
+The field order follows the raw answer, and the values come from the
+normalized slots of OBJECT where the struct holds them."
+  (let ((raw (gitlab-job-raw object)))
+    (gitlab--detail-map-entries
+     object
+     (list
+      (cons 'id (gitlab-job-id object))
+      (cons 'name (gitlab-job-name object))
+      (cons 'stage (gitlab-job-stage object))
+      (cons 'status (gitlab-job-status object))
+      (cons 'ref (gitlab-job-ref object))
+      (cons 'duration (gitlab-data-field "duration" raw))
+      (cons 'queued_duration (gitlab-data-field "queued_duration" raw))
+      (cons 'started_at (gitlab-job-started-at object))
+      (cons 'finished_at (gitlab-job-finished-at object))
+      (cons 'created_at (gitlab-job-created-at object))
+      (cons 'allow_failure (gitlab-data-field "allow_failure" raw))
+      (cons 'web_url (gitlab-job-web-url object))
+      (cons 'pipeline (gitlab-job-pipeline object)))
+     (mapcar #'car raw))))
+
 (defun gitlab-pipeline--title (id data)
   "Return the title line of pipeline ID with DATA.
 ID is the object ID and DATA the decoded answer."

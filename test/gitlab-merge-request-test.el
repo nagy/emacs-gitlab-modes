@@ -885,6 +885,111 @@ reads the same base that the reader sees."
                     gitlab-merge-request--commits))))))
 
 
+
+(defun gitlab-merge-request-tests--detail-map-text (value)
+  "Return VALUE as the text of a detail map line."
+  (list-value--text-string value))
+
+(ert-deftest gitlab-merge-request-detail-map ()
+  "The detail map of the merge request fixture keeps labels and values."
+  (gitlab-test-with-environment
+   (let* ((request (gitlab-merge-request-show "12"))
+          (raw (gitlab-object-raw request))
+          (map (gitlab-detail-map request)))
+     (should (equal (mapcar (lambda (key) (gitlab--field-label key))
+                            (mapcar #'car raw))
+                    (mapcar #'car map)))
+     (should-not (cl-some (lambda (label) (string-suffix-p ":" label))
+                          (mapcar #'car map)))
+     (should (equal "UX" (cdr (assoc "Labels" map))))
+     (should (eq 'gitlab-label
+                 (get-text-property
+                  0 'face (cdr (assoc "Labels" map)))))
+     (should (equal "no" (cdr (assoc "Draft" map))))
+     (should (equal "no" (cdr (assoc "Has Conflicts" map))))
+     (should (eq 'gitlab-status-opened
+                 (get-text-property 0 'face (cdr (assoc "State" map)))))
+     (should (eq 'gitlab-branch
+                 (get-text-property
+                  0 'face (cdr (assoc "Source Branch" map)))))
+     (should (eq 'gitlab-date
+                 (get-text-property
+                  0 'face (cdr (assoc "Updated At" map)))))
+     (let ((web (cdr (assoc "Web Url" map))))
+       (should (url-p web))
+       (should (equal "https://gitlab.example/group/project/-/merge_requests/12"
+                      (url-recreate-url web)))
+       (let ((expected "https://gitlab.example/group/project/-/merge_requests/12"))
+         (should (equal (if (fboundp 'buffer-url-pretty-print)
+                            (buffer-url-pretty-print expected)
+                          expected)
+                        (substring-no-properties
+                         (gitlab-merge-request-tests--detail-map-text web)))))
+       (let (browsed)
+         (cl-letf (((symbol-function 'browse-url)
+                    (lambda (url &rest _arguments) (setq browsed url))))
+           (list-value-visit web))
+         (should (equal "https://gitlab.example/group/project/-/merge_requests/12"
+                        browsed))))
+     (let ((pipeline (cdr (assoc "Pipeline" map))))
+       (should (gitlab-detail-link-p pipeline))
+       (let ((text (gitlab-merge-request-tests--detail-map-text pipeline)))
+         (should (equal "#1002 success" (substring-no-properties text)))
+         (should (equal "1002"
+                        (get-text-property 0 'gitlab-pipeline-id text))))
+       (let (opened)
+         (cl-letf (((symbol-function 'gitlab-display-pipeline)
+                    (lambda (id &optional repository)
+                      (setq opened (cons id repository)))))
+           (list-value-visit pipeline))
+         (should (equal (cons "1002" "group/project@gitlab.example")
+                        opened))))
+     (let ((milestone (cdr (assoc "Milestone" map))))
+       (should (gitlab-detail-link-p milestone))
+       (let ((text (gitlab-merge-request-tests--detail-map-text milestone)))
+         (should (equal "Milestone One (!16)" (substring-no-properties text)))
+         (should (equal "https://gitlab.example/groups/group/-/milestones/16"
+                        (get-text-property 0 'gitlab-url text))))
+       (let (browsed)
+         (cl-letf (((symbol-function 'browse-url)
+                    (lambda (url &rest _arguments) (setq browsed url))))
+           (list-value-visit milestone))
+         (should (equal "https://gitlab.example/groups/group/-/milestones/16"
+                        browsed))))
+     (let ((gitlab-show-author-username t))
+       (let ((author (cdr (assoc "Author"
+                                 (gitlab-detail-map request)))))
+         (should (equal "Alice (@alice)" author))
+         (should (eq 'gitlab-author (get-text-property 0 'face author)))
+         (should (eq 'gitlab-id (get-text-property 7 'face author)))))
+     (dolist (key (mapcar #'car raw))
+       (let* ((value (cdr (assoc (gitlab--field-label key) map)))
+              (expected (gitlab--format-field-value
+                         key (gitlab-data-field key raw) raw))
+              (text (gitlab-merge-request-tests--detail-map-text value)))
+         (if (url-p value)
+             (let ((plain (substring-no-properties expected)))
+               (should (equal (if (fboundp 'buffer-url-pretty-print)
+                                  (buffer-url-pretty-print plain)
+                                plain)
+                              (substring-no-properties text))))
+           (unless (gitlab-detail-link-p value)
+             (should (equal expected text)))))))))
+
+(ert-deftest gitlab-merge-request-detail-map-string-users ()
+  "A plain-string user renders as its name in the detail map."
+  (let* ((request (gitlab-merge-request-from-json
+                   '((iid . 7)
+                     (author . "Alice")
+                     (assignees . ("Bob" "Carol")))))
+         (map (gitlab-detail-map request)))
+    (let ((author (cdr (assoc "Author" map))))
+      (should (equal "Alice" author))
+      (should (eq 'gitlab-author (get-text-property 0 'face author))))
+    (let ((assignees (cdr (assoc "Assignees" map))))
+      (should (equal "Bob, Carol" assignees))
+      (should (eq 'gitlab-author (get-text-property 0 'face assignees))))))
+
 (provide 'gitlab-merge-request-tests)
 
 ;;; gitlab-merge-request-test.el ends here

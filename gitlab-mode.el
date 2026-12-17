@@ -80,6 +80,15 @@
 ;; that an Org link and an xref identifier use, and
 ;; `gitlab-bookmark-jump' rebuilds the buffer from that record.
 ;;
+;; A detail map is the seam between a domain struct and
+;; `list-detail-mode': `gitlab-detail-map' answers an ordered alist of
+;; field label to text or typed value, and each resource family
+;; implements one method for its domain struct.  The map keeps the
+;; field order and display semantics of the current detail renderer,
+;; uses `url' values for web URLs and `gitlab-detail-link' values for
+;; internal object links, and keeps the GitLab text properties that
+;; commands, xref and the Git views read.
+;;
 ;; The renderers attach text properties that the navigation commands
 ;; read: `gitlab-field' names a field line, `gitlab-pipeline-id' opens
 ;; a pipeline, `gitlab-merge-request-iid' opens a merge request,
@@ -241,6 +250,7 @@
 (require 'subr-x)
 (require 'tabulated-list)
 (require 'thingatpt)
+(require 'url-parse)
 (require 'gitlab-data)
 (require 'gitlab-error)
 (require 'gitlab-git)
@@ -509,6 +519,13 @@ Every field that names one object or one commit belongs here, so
   "Field names that take `gitlab-author'.
 A field that names a user belongs here.  A field that holds an
 array of users takes the same faces on every entry."
+  :type '(repeat string)
+  :group 'gitlab)
+
+(defcustom gitlab-label-fields
+  '("labels")
+  "Field names whose list entries take `gitlab-label'.
+Every entry of such a field takes the label face on its own run."
   :type '(repeat string)
   :group 'gitlab)
 
@@ -1682,6 +1699,8 @@ whether the account name follows the name."
           (gitlab--propertize (format "%s" name) 'gitlab-author)))
        (username
         (gitlab--propertize (format "@%s" username) 'gitlab-id))
+       (name
+        (gitlab--propertize (format "%s" name) 'gitlab-author))
        (t (gitlab--propertize (gitlab--format-object value)
                              'gitlab-author)))))
    ((and (stringp value) (not (string-empty-p value)))
@@ -1817,6 +1836,8 @@ DATA is the object that holds KEY, when the caller has it."
          (cond
           ((gitlab--author-field-p key)
            (gitlab--format-author-list value))
+          ((gitlab--field-name-p key gitlab-label-fields)
+           (gitlab--format-labels value))
           ((eq key 'web_url)
            (if (stringp value)
                (gitlab--nav-string value 'gitlab-url value "Open in the browser")
@@ -1845,6 +1866,82 @@ DATA is the object that holds KEY, when the caller has it."
                          (gitlab--field-value-face key value data))))
         (gitlab--propertize text face)
       text)))
+
+(cl-defstruct (gitlab-detail-link
+               (:constructor gitlab-detail-link-create))
+  "Typed value of an internal GitLab object link in a detail map.
+TEXT is the printed text with its navigation and button properties,
+and ACTION is a function of no arguments that opens the object."
+  text action)
+
+(cl-defmethod list-value-text ((value gitlab-detail-link))
+  "Return VALUE as its text with the link value attached."
+  (let* ((text (copy-sequence (gitlab-detail-link-text value)))
+         (end (length text)))
+    (put-text-property 0 end 'list-value value text)
+    text))
+
+(cl-defmethod list-value-visit ((value gitlab-detail-link))
+  "Open the object that VALUE names."
+  (funcall (gitlab-detail-link-action value)))
+
+(cl-defgeneric gitlab-detail-map (object)
+  "Return OBJECT as an ordered detail map for `list-detail-mode'.
+Keys are field labels without the colon, and the values are strings
+or typed values.  A resource family implements one method for its
+domain struct and keeps the field order and display semantics of its
+detail buffer.")
+
+(defun gitlab--detail-value (key value data)
+  "Return the detail map value of KEY with VALUE and raw DATA.
+The text keeps the display semantics of `gitlab--format-field-value'.
+A web URL becomes a `url' value, and an internal object link becomes
+a `gitlab-detail-link' that carries the navigation properties of the
+field text."
+  (declare (side-effect-free t))
+  (let ((text (gitlab--format-field-value key value data)))
+    (cond
+     ((and (eq key 'web_url)
+           (stringp value)
+           (not (string-empty-p value)))
+      (url-generic-parse-url value))
+     ((and (stringp text)
+           (> (length text) 0)
+           (get-text-property 0 'gitlab-pipeline-id text))
+      (let* ((id (get-text-property 0 'gitlab-pipeline-id text))
+             (url (or (gitlab-object-web-url value)
+                      (gitlab-object-web-url data)))
+             (context (nth 2 (and url (gitlab--url-object url)))))
+        (gitlab-detail-link-create
+         :text text
+         :action (lambda ()
+                   (gitlab-display-pipeline
+                    id (or context gitlab-repository))))))
+     ((and (stringp text)
+           (> (length text) 0)
+           (get-text-property 0 'gitlab-url text))
+      (let ((url (get-text-property 0 'gitlab-url text)))
+        (gitlab-detail-link-create
+         :text text
+         :action (lambda () (browse-url url)))))
+     (t text))))
+
+(defun gitlab--detail-map-entries (object entries keys)
+  "Return the ordered detail map of OBJECT from ENTRIES and KEYS.
+ENTRIES is an alist of symbol keys to normalized values.  A key that
+ENTRIES lacks reads its value from the raw answer of OBJECT.  KEYS
+selects and orders the fields, and an empty KEYS selects no field."
+  (let ((raw (gitlab-object-raw object)))
+    (mapcar (lambda (key)
+              (let ((pair (assq key entries)))
+                (cons (gitlab--field-label key)
+                      (gitlab--detail-value
+                       key
+                       (if pair
+                           (cdr pair)
+                         (gitlab-data-field key raw))
+                       object))))
+            keys)))
 
 (defun gitlab--field-at-point ()
   "Return the field name at point or just before it."
@@ -2061,7 +2158,10 @@ SOURCE is `property', or `url' for a web URL of the object."
   (if-let* ((object (gitlab--kind-property-object)))
       (gitlab--identifier-object
        (car object) (cdr object) gitlab--context 'property)
-    (when-let* ((url (get-text-property (point) 'gitlab-url)))
+    (when-let* ((url (or (get-text-property (point) 'gitlab-url)
+                         (let ((value (list-value-at-point)))
+                           (and (url-p value)
+                                (url-recreate-url value))))))
       (when-let* ((object (gitlab--url-object url)))
         (append object '(url))))))
 
@@ -2158,6 +2258,9 @@ a web URL opens the browser."
     (gitlab-git-show-commit (get-text-property (point) 'gitlab-commit-sha)))
    ((get-text-property (point) 'gitlab-url)
     (browse-url (get-text-property (point) 'gitlab-url)))
+   ((when-let* ((value (list-value-at-point)))
+      (list-value-visit value)
+      t))
    (t (user-error "No GitLab object at point"))))
 
 (defun gitlab-mouse-open-at-point (event)

@@ -103,8 +103,11 @@ library.  A consumer that requires it gets the data alone.
 `gitlab-mode` owns both base modes, the Magit section tree, the list
 row structs and the asynchronous refresh pipeline.  It also owns the
 point record, the faces, the buttons, the text links, the navigation
-and the bookmark records.  A resource family adds a mode body, a
-fetch function, a row type, an inserter hook and a buffer namer.
+and the bookmark records.  The `gitlab-detail-map` generic turns a
+domain struct into an ordered detail map of list-mode values, and
+each resource family implements the method for its own struct.  A
+resource family adds a mode body, a fetch function, a row type, an
+inserter hook and a buffer namer.
 
 ### Collections
 
@@ -269,8 +272,8 @@ out of the entry library.  Each one registers itself at its own load.
   no second option that orders sections.
 - Register a new field in the field list of the display layer
   (`gitlab-date-fields`, `gitlab-id-fields`, `gitlab-author-fields`,
-  `gitlab-branch-fields`, `gitlab-tag-fields`) instead of testing a key
-  name inside a renderer.
+  `gitlab-label-fields`, `gitlab-branch-fields`, `gitlab-tag-fields`)
+  instead of testing a key name inside a renderer.
 - A list column lives in the `gitlab-*-list-format` vector of its
   resource, never in a mode body.  An ID column takes
   `gitlab-list--number-sort`.

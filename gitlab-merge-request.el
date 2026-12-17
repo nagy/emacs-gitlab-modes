@@ -655,6 +655,36 @@ ID is the object ID and DATA the decoded answer."
     (format "!%s %s" (gitlab-data-id-string id)
             (if (string-empty-p title) "(no title)" title))))
 
+(cl-defmethod gitlab-detail-map ((object gitlab-merge-request))
+  "Return the ordered detail map of merge request OBJECT.
+The field order follows the raw answer, and the values come from the
+normalized slots of OBJECT where the struct holds them."
+  (let ((raw (gitlab-merge-request-raw object)))
+    (gitlab--detail-map-entries
+     object
+     (list
+      (cons 'id (gitlab-merge-request-id object))
+      (cons 'iid (gitlab-merge-request-iid object))
+      (cons 'title (gitlab-merge-request-title object))
+      (cons 'state (gitlab-merge-request-state object))
+      (cons 'source_branch (gitlab-merge-request-source-branch object))
+      (cons 'target_branch (gitlab-merge-request-target-branch object))
+      (cons 'author (gitlab-merge-request-author object))
+      (cons 'assignees (gitlab-merge-request-assignees object))
+      (cons 'reviewers (gitlab-merge-request-reviewers object))
+      (cons 'labels (gitlab-merge-request-labels object))
+      (cons 'description (gitlab-merge-request-description object))
+      (cons 'draft (gitlab-data-field "draft" raw))
+      (cons 'has_conflicts (gitlab-data-field "has_conflicts" raw))
+      (cons 'web_url (gitlab-merge-request-web-url object))
+      (cons 'pipeline (gitlab-merge-request-pipeline object))
+      (cons 'head_pipeline (gitlab-merge-request-head-pipeline object))
+      (cons 'diff_refs (gitlab-merge-request-diff-refs object))
+      (cons 'merge_status (gitlab-merge-request-merge-status object))
+      (cons 'created_at (gitlab-merge-request-created-at object))
+      (cons 'updated_at (gitlab-merge-request-updated-at object)))
+     (mapcar #'car raw))))
+
 (defun gitlab-merge-request--render (iid data)
   "Render merge request IID with DATA in the current buffer.
 The function serves a caller that already holds the answer, so the

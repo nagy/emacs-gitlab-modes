@@ -287,6 +287,27 @@ ID is the object ID and DATA the decoded answer."
     (format "%%%s %s" (gitlab-data-id-string id)
             (if (string-empty-p title) "(no title)" title))))
 
+(cl-defmethod gitlab-detail-map ((object gitlab-work-item))
+  "Return the ordered detail map of work item OBJECT.
+The field order follows the raw answer, and the values come from the
+normalized slots of OBJECT where the struct holds them."
+  (gitlab--detail-map-entries
+   object
+   (list
+    (cons 'id (gitlab-work-item-id object))
+    (cons 'iid (gitlab-work-item-iid object))
+    (cons 'title (gitlab-work-item-title object))
+    (cons 'state (gitlab-work-item-state object))
+    (cons 'issue_type (gitlab-work-item-issue-type object))
+    (cons 'description (gitlab-work-item-description object))
+    (cons 'author (gitlab-work-item-author object))
+    (cons 'assignees (gitlab-work-item-assignees object))
+    (cons 'labels (gitlab-work-item-labels object))
+    (cons 'created_at (gitlab-work-item-created-at object))
+    (cons 'updated_at (gitlab-work-item-updated-at object))
+    (cons 'web_url (gitlab-work-item-web-url object)))
+   (mapcar #'car (gitlab-object-raw object))))
+
 (define-derived-mode gitlab-work-item-mode gitlab-detail-mode
   "GitLab Work Item"
   "Display one GitLab work item.
