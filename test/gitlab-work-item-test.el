@@ -69,12 +69,15 @@
          (set-buffer-modified-p nil))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-work-item-list-numeric-column-right-aligns ()
-  "The IID column aligns its cells to the right."
-  (should (eq t (plist-get (nthcdr 3 (aref gitlab-work-item-list-format 0))
-                           :right-align)))
-  (should (eq 'gitlab-list--number-sort
-              (nth 2 (aref gitlab-work-item-list-format 0)))))
+(ert-deftest gitlab-work-item-list-id-column-left-aligns ()
+  "The IID column sorts numerically without right alignment."
+  (dolist (format (list gitlab-work-item-list-format
+                        gitlab-work-item-group-list-format))
+    (let ((column (seq-find (lambda (column) (equal (car column) "IID"))
+                            format)))
+      (should (eq 'gitlab-list--number-sort (nth 2 column)))
+      (should-not (plist-get (nthcdr 3 column) :right-align))
+      (should-not (plist-get (nthcdr 3 column) :min-width)))))
 
 (ert-deftest gitlab-work-item-list-thing-at-point-url ()
   "The url thing at point is the web URL of the row."

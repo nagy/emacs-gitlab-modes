@@ -91,7 +91,7 @@ from `gitlab--buffer-data'."
 ;;; List
 
 (defvar gitlab-work-item-list-format
-  [("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
+  [("IID" 7 gitlab-list--number-sort)
    ("Type" 10 t)
    ("Title" 44 t)
    ("State" 10 t)
@@ -100,12 +100,11 @@ from `gitlab--buffer-data'."
    ("Updated" 20 t)]
   "Columns of the work item list.
 The fit sizes a column to its widest cell, so these widths apply
-only with `list-mode-fit-columns' nil.  A numeric column aligns its
-cells to the right, as a printed table does.")
+only with `list-mode-fit-columns' nil.")
 
 (defvar gitlab-work-item-group-list-format
   [("Project" 28 t)
-   ("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
+   ("IID" 7 gitlab-list--number-sort)
    ("Type" 10 t)
    ("Title" 42 t)
    ("State" 10 t)

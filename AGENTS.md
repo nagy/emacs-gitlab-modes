@@ -255,8 +255,7 @@ out of the entry library.  Each one registers itself at its own load.
   name inside a renderer.
 - A list column lives in the `gitlab-*-list-format` vector of its
   resource, never in a mode body.  An ID column takes
-  `gitlab-list--number-sort` and a `:min-width` when its label is
-  shorter than its cells.
+  `gitlab-list--number-sort`.
 - Bind an evil key with `evil-define-minor-mode-key`.  A key that evil
   already owns becomes a `[remap EVIL-COMMAND]` vector.
 - Write a function docstring in the imperative.  Write a variable

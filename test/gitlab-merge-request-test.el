@@ -73,12 +73,15 @@ reads the same rows that the table prints."
            (should (string-match-p "closed" (buffer-string))))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-merge-request-list-numeric-column-right-aligns ()
-  "The IID column aligns its cells to the right."
-  (should (eq t (plist-get (nthcdr 3 (aref gitlab-merge-request-list-format 0))
-                           :right-align)))
-  (should (eq 'gitlab-list--number-sort
-              (nth 2 (aref gitlab-merge-request-list-format 0)))))
+(ert-deftest gitlab-merge-request-list-id-column-left-aligns ()
+  "The IID column sorts numerically without right alignment."
+  (dolist (format (list gitlab-merge-request-list-format
+                        gitlab-merge-request-group-list-format))
+    (let ((column (seq-find (lambda (column) (equal (car column) "IID"))
+                            format)))
+      (should (eq 'gitlab-list--number-sort (nth 2 column)))
+      (should-not (plist-get (nthcdr 3 column) :right-align))
+      (should-not (plist-get (nthcdr 3 column) :min-width)))))
 
 (ert-deftest gitlab-merge-request-list-thing-at-point-url ()
   "The url thing at point is the web URL of the row."

@@ -466,12 +466,13 @@ runs of the neighbour rows into one block."
                    (setq position (1+ position)))))))
        (kill-buffer buffer)))))
 
-(ert-deftest gitlab-pipeline-list-numeric-column-right-aligns ()
-  "The identifier column of the pipeline list aligns to the right."
-  (should (eq t (plist-get (nthcdr 3 (aref gitlab-pipeline-list-format 0))
-                           :right-align)))
-  (should (eq 'gitlab-list--number-sort
-              (nth 2 (aref gitlab-pipeline-list-format 0)))))
+(ert-deftest gitlab-pipeline-list-id-column-left-aligns ()
+  "The identifier column of the pipeline list sorts numerically.
+The column keeps the table padding on the left and no right alignment."
+  (let ((column (aref gitlab-pipeline-list-format 0)))
+    (should (eq 'gitlab-list--number-sort (nth 2 column)))
+    (should-not (plist-get (nthcdr 3 column) :right-align))
+    (should-not (plist-get (nthcdr 3 column) :min-width))))
 
 (ert-deftest gitlab-pipeline-detail-job-row-tab-folds ()
   "TAB on a job row folds the section and does not follow the button.

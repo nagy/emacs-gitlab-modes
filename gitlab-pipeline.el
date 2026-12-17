@@ -213,15 +213,14 @@ compares two durations by their last digit.")
 ;;; Pipeline list
 
 (defvar gitlab-pipeline-list-format
-  [("ID" 14 gitlab-list--number-sort :right-align t :min-width 8)
+  [("ID" 14 gitlab-list--number-sort)
    ("Status" 12 t)
    ("Ref" 34 t)
    ("Source" 20 t)
    ("Updated" 20 t)]
   "Columns of the pipeline list.
 The fit sizes a column to its widest cell, so these widths apply
-only with `list-mode-fit-columns' nil.  A numeric column aligns its
-cells to the right, as a printed table does.")
+only with `list-mode-fit-columns' nil.")
 
 (defvar-local gitlab-pipeline--jobs nil
   "Hash table of the jobs of the expanded pipelines of a list buffer.

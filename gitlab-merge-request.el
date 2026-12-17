@@ -171,7 +171,7 @@ that invocation only."
 ;;; List
 
 (defvar gitlab-merge-request-list-format
-  [("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
+  [("IID" 7 gitlab-list--number-sort)
    ("Title" 42 t)
    ("State" 10 t)
    ("Author" 20 t)
@@ -180,12 +180,11 @@ that invocation only."
    ("Updated" 20 t)]
   "Columns of the merge request list.
 The fit sizes a column to its widest cell, so these widths apply
-only with `list-mode-fit-columns' nil.  A numeric column aligns its
-cells to the right, as a printed table does.")
+only with `list-mode-fit-columns' nil.")
 
 (defvar gitlab-merge-request-group-list-format
   [("Project" 28 t)
-   ("IID" 7 gitlab-list--number-sort :right-align t :min-width 6)
+   ("IID" 7 gitlab-list--number-sort)
    ("Title" 40 t)
    ("State" 10 t)
    ("Author" 20 t)
