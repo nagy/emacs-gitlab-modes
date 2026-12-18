@@ -388,6 +388,20 @@ reads the same rows that the table prints."
              (should (equal "Looks good to me." (gitlab--line-text)))))
        (kill-buffer buffer)))))
 
+(ert-deftest gitlab-merge-request-open-list-all-overrides-state ()
+  "The all prefix replaces a configured state filter."
+  (let (setup)
+    (cl-letf (((symbol-function 'gitlab-list--show)
+               (lambda (_buffer _mode function &rest _arguments)
+                 (setq setup function))))
+      (let ((gitlab-merge-request-list-arguments
+             '("state=closed" "labels=bug")))
+        (gitlab-merge-request--open-list '(:all t))))
+    (with-temp-buffer
+      (funcall setup)
+      (should (equal '("state=all" "labels=bug")
+                     gitlab-list--arguments)))))
+
 (ert-deftest gitlab-merge-request-list-cells ()
   "A list row carries the IID, state and branch columns."
   (let* ((gitlab-show-author-username t)

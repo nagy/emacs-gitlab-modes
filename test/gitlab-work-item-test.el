@@ -31,6 +31,20 @@
           (with-current-buffer buffer
             (string-match-p (regexp-quote text) (buffer-string)))))))
 
+(ert-deftest gitlab-work-item-open-list-all-overrides-state ()
+  "The all prefix replaces a configured state filter."
+  (let (setup)
+    (cl-letf (((symbol-function 'gitlab-list--show)
+               (lambda (_buffer _mode function &rest _arguments)
+                 (setq setup function))))
+      (let ((gitlab-work-item-list-arguments
+             '("state=closed" "labels=bug")))
+        (gitlab-work-item--open-list '(:all t))))
+    (with-temp-buffer
+      (funcall setup)
+      (should (equal '("state=all" "labels=bug")
+                     gitlab-list--arguments)))))
+
 (ert-deftest gitlab-work-item-web-url ()
   "The web URL of a work item names the work_items path."
   (let ((gitlab-repository "group/project"))

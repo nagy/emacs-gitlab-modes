@@ -84,7 +84,7 @@
      (should (= 3 (length (gitlab-pipeline-job-list pipeline)))))))
 
 (ert-deftest gitlab-pipeline-jobs-fallback ()
-  "When ci get omits jobs, fetch the jobs endpoint once."
+  "When the pipeline answer omits jobs, fetch the jobs endpoint once."
   (gitlab-test-with-environment
    (let ((process-environment
           (cons "GITLAB_TEST_NO_JOBS=1" process-environment)))
@@ -117,16 +117,16 @@
      (should (equal "1001" (gitlab-job-pipeline-id 5001))))))
 
 (ert-deftest gitlab-data-merge-request-group-arguments ()
-  "A group list asks for the group, one page, and no repository."
+  "A group list uses the group endpoint and one full page."
   (let ((gitlab-repository "group/project"))
-    (should (equal '("mr" "list" "--output" "json" "--group" "my-group"
-                     "--per-page" "100")
+    (should (equal '("api"
+                     "groups/my-group/merge_requests?state=opened&per_page=100"
+                     "--output" "json")
                    (gitlab--cli-merge-request-list-arguments
                     nil (cons 'group "my-group"))))
-    (should-not (member "--repo"
-                        (gitlab--cli-merge-request-list-arguments
-                         nil (cons 'group "my-group@gitlab.example.com"))))
-    (should (equal '("mr" "list" "--output" "json" "--repo" "group/project")
+    (should (equal '("api"
+                     "projects/group%2Fproject/merge_requests?state=opened&per_page=100"
+                     "--output" "json")
                    (gitlab--cli-merge-request-list-arguments nil nil)))))
 
 (ert-deftest gitlab-data-merge-request-group-host ()
@@ -139,11 +139,26 @@
       (gitlab-merge-request-list-async
        #'ignore #'ignore nil (cons 'group "my-group@gitlab.example.com"))
       (should (equal "gitlab.example.com" (nth 1 request)))
-      (should (equal '("mr" "list" "--output" "json" "--group" "my-group"
-                       "--per-page" "100")
+      (should (equal '("api"
+                       "groups/my-group/merge_requests?state=opened&per_page=100"
+                       "--output" "json")
                      (car request)))
       (gitlab-merge-request-list-async #'ignore #'ignore nil nil)
-      (should-not (nth 1 request)))))
+      (should (equal "gitlab.com" (nth 1 request))))
+    (let ((gitlab-cli--host nil)
+          (request nil))
+      (cl-letf (((symbol-function 'gitlab-cli-request-async)
+                 (lambda (arguments _success _error)
+                   (setq request (list arguments gitlab-cli--host)))))
+        (let ((gitlab-repository "group/project@gitlab.example.com:8443"))
+          (gitlab-merge-request-list-async #'ignore #'ignore nil nil))
+        (should (equal "gitlab.example.com:8443" (nth 1 request)))))))
+
+(ert-deftest gitlab-data-list-parameter-override ()
+  "Setting a query parameter removes earlier entries of that name."
+  (should (equal '("state=all" "labels=bug")
+                 (gitlab--cli-set-parameter
+                  '("state=closed" "labels=bug") "state" "all"))))
 
 (ert-deftest gitlab-data-kind-descriptors ()
   "The data descriptor drives signs, web sections and URL paths."
@@ -201,7 +216,7 @@
 (ert-deftest gitlab-data-pagination-arguments ()
   "Notes and jobs requests ask for one full page.
 `--paginate' concatenates JSON arrays, which one decode cannot
-read, so the endpoints cap the request at 100 items instead."
+read, so the query caps the request at 100 items instead."
   (let ((gitlab-repository "group/project"))
     (dolist (arguments (list (gitlab--cli-merge-request-notes-arguments 12)
                              (gitlab--cli-pipeline-jobs-arguments 301)))

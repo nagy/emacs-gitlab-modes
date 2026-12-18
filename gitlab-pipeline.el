@@ -30,16 +30,16 @@
 ;; read-only buffer.  `gitlab-pipeline-list-mode' displays the
 ;; collection.  `gitlab-job-log-mode' streams one job trace.
 ;;
-;; The jobs come from the jobs array of `glab ci get --output json'.
-;; When a glab version omits the array, the data layer fetches the
-;; documented jobs endpoint once and merges it into the answer, so the
-;; renderer always sees the same shape.
+;; The jobs come from the jobs array of the pipeline answer.  The
+;; pipeline endpoint usually omits the array, so the data layer fetches
+;; the documented jobs endpoint once and merges it into the answer, so
+;; the renderer always sees the same shape.
 ;;
 ;; The job table is written by hand, not by `tabulated-list-mode',
 ;; because the pipeline fields occupy the top of the same buffer.
 ;; Every row carries `gitlab-job-id' and `gitlab-job-name', so RET at a
 ;; row opens the job log and a refresh keeps point on the same row.
-;; The rows read oldest first: glab answers the jobs array newest
+;; The rows read oldest first: GitLab answers the jobs array newest
 ;; first, so the table sorts a copy of it by job ID.
 ;;
 ;; The pipeline list expands one row into the jobs of that pipeline.
@@ -179,8 +179,9 @@ renamed buffer stays reachable."
   :group 'gitlab)
 
 (defcustom gitlab-pipeline-list-arguments nil
-  "Extra glab arguments for the pipeline list.
-The value is a list of strings, for example (\"--status=failed\")."
+  "Extra REST query parameters for the pipeline list.
+The value is a list of strings of the form \"name=value\", for
+example (\"status=failed\")."
   :type '(repeat string)
   :group 'gitlab)
 
@@ -411,15 +412,15 @@ CONTEXT is a plist with :arguments and :repository."
 ;;;###autoload
 (defun gitlab-list-pipelines (&optional arguments)
   "Display the CI pipelines of the current project.
-ARGUMENTS holds extra glab flags.  Interactively, a prefix
-argument reads them.  The default flags come from
-`gitlab-pipeline-list-arguments'.  A directory without a project
-context prompts for the project, because neither a Git remote nor
-`gitlab-repository' names one."
+ARGUMENTS holds extra REST query parameters as \"name=value\"
+strings.  Interactively, a prefix argument reads them.  The default
+parameters come from `gitlab-pipeline-list-arguments'.  A directory
+without a project context prompts for the project, because neither a
+Git remote nor `gitlab-repository' names one."
   (interactive
    (list (when current-prefix-arg
            (split-string-and-unquote
-            (read-string "Extra glab arguments: ")))))
+            (read-string "Extra query parameters: ")))))
   (let ((arguments (or arguments gitlab-pipeline-list-arguments))
         (repository (unless (gitlab-git-context)
                       (gitlab-read-repository))))

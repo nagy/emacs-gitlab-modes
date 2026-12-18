@@ -38,9 +38,10 @@
 ;; themselves.
 ;;
 ;; Commands run with GLAB_NO_PROMPT=1: a prompt would wait forever in
-;; a batch Emacs or in an asynchronous process.  Set `gitlab-repository'
-;; to pass --repo to every command; nil lets glab infer the project
-;; from `default-directory'.
+;; a batch Emacs or in an asynchronous process.  Reads use `glab api'
+;; with the project path in the endpoint; writes and the job trace use
+;; high-level glab commands with --repo.  A nil `gitlab-repository'
+;; lets glab infer the project from `default-directory'.
 ;;
 ;; A repository names a project and its instance: PATH means
 ;; `gitlab-cli-default-host', and PATH@HOST means another instance.  A
@@ -61,11 +62,12 @@
 ;; keep the exact glab text next to the decoded value.
 ;;
 ;; The host stays out of the name for `gitlab-cli-default-host', which
-;; defaults to gitlab.com.  A project of another instance passes
-;; https://HOST/PATH to glab --repo.  A host of an HTTP or HTTPS URL
-;; keeps its port, so an instance on a port keeps its own name and its
-;; own --repo URL.  The port of an ssh:// URL stays out, because it
-;; serves SSH and not the web interface.
+;; defaults to gitlab.com.  API reads pass the instance through
+;; GITLAB_HOST, writes and the job trace pass https://HOST/PATH to
+;; --repo.  A host of an HTTP or HTTPS URL keeps its port, so an
+;; instance on a port keeps its own name and its own request host.
+;; The port of an ssh:// URL stays out, because it serves SSH and not
+;; the web interface.
 
 ;;; Code:
 
@@ -253,28 +255,6 @@ when it belongs to no project."
            (expand-file-name directory))))
     (error (file-name-as-directory (expand-file-name directory)))))
 
-(defun gitlab-cli--repository-named-p (arguments)
-  "Return non-nil when ARGUMENTS name a repository.
-The helper knows the long form, both as a separate word and with
-an equal sign, and the short form, both alone and joined."
-  (declare (pure t) (side-effect-free t))
-  (cl-some (lambda (argument)
-             (or (string= argument "--repo")
-                 (string-prefix-p "--repo=" argument)
-                 (string-prefix-p "-R" argument)))
-           arguments))
-
-(defun gitlab-cli--group-named-p (arguments)
-  "Return non-nil when ARGUMENTS select a group.
-The long form works as a separate word and with an equal sign, and
-the short form works alone and joined."
-  (declare (pure t) (side-effect-free t))
-  (cl-some (lambda (argument)
-             (or (string= argument "--group")
-                 (string-prefix-p "--group=" argument)
-                 (string-prefix-p "-g" argument)))
-           arguments))
-
 (defun gitlab-cli--environment ()
   "Return the process environment for one glab request.
 GLAB_NO_PROMPT stops glab from waiting for a terminal answer.
@@ -291,18 +271,12 @@ selects no instance from a group argument."
 
 (defun gitlab-cli--repository-arguments (arguments)
   "Append the repository selection to ARGUMENTS when one is set.
-A caller that already names --repo or -R keeps its own value.  A
-caller that names --group gets no repository, because glab ignores
-a repository beside a group.  The value comes from
-`gitlab-cli--repo-argument', so a project of a second instance
-selects that instance.  A repository that names no project
-appends nothing."
+The value comes from `gitlab-cli--repo-argument', so a project of a
+second instance selects that instance.  A repository that names no
+project appends nothing."
   (let ((repository (and gitlab-repository
                          (gitlab-cli--repo-argument gitlab-repository))))
-    (if (and repository
-             (not (string-empty-p repository))
-             (not (gitlab-cli--repository-named-p arguments))
-             (not (gitlab-cli--group-named-p arguments)))
+    (if (and repository (not (string-empty-p repository)))
         (append arguments (list "--repo" repository))
       arguments)))
 
@@ -319,6 +293,54 @@ current repository."
               (url-hexify-string path)
             ":id")
           suffix))
+
+(defun gitlab-cli-group-endpoint (group suffix)
+  "Return a GitLab API endpoint for GROUP and SUFFIX.
+GROUP is a group context in the PATH or PATH@HOST spelling; its
+path is URL encoded and its host stays out, because the API request
+carries it.  SUFFIX is the part after the group, for example
+\"merge_requests\"."
+  (format "groups/%s/%s"
+          (url-hexify-string (gitlab-cli-repository-path group))
+          suffix))
+
+(defun gitlab-cli--query-string (parameters)
+  "Return the URL query string of PARAMETERS.
+PARAMETERS is a list of strings of the form \"name=value\".  Each
+name and value is percent-encoded.  Return nil when PARAMETERS is
+empty."
+  (declare (pure t) (side-effect-free t))
+  (when parameters
+    (mapconcat
+     (lambda (parameter)
+       (let ((separator (string-search "=" parameter)))
+         (if separator
+             (concat
+              (url-hexify-string (substring parameter 0 separator))
+              "="
+              (url-hexify-string (substring parameter (1+ separator))))
+           (url-hexify-string parameter))))
+     parameters "&")))
+
+(defun gitlab-cli--api-arguments (endpoint parameters)
+  "Return glab arguments for a GET request to ENDPOINT.
+PARAMETERS holds query parameters of the form \"name=value\"."
+  (let ((query (gitlab-cli--query-string parameters)))
+    (list "api"
+          (if query (concat endpoint "?" query) endpoint)
+          "--output" "json")))
+
+(defun gitlab-cli--project-api-arguments (suffix &optional parameters)
+  "Return glab arguments for a GET request to SUFFIX in the project.
+PARAMETERS holds query parameters of the form \"name=value\"."
+  (gitlab-cli--api-arguments
+   (gitlab-cli-project-endpoint suffix) parameters))
+
+(defun gitlab-cli--group-api-arguments (group suffix &optional parameters)
+  "Return glab arguments for a GET request to GROUP and SUFFIX.
+PARAMETERS holds query parameters of the form \"name=value\"."
+  (gitlab-cli--api-arguments
+   (gitlab-cli-group-endpoint group suffix) parameters))
 
 ;;; Output
 

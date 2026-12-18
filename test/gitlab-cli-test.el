@@ -25,7 +25,9 @@
 (ert-deftest gitlab-cli-request-json ()
   "A synchronous JSON request returns a list of alists."
   (gitlab-test-with-environment
-   (let ((data (gitlab-cli-request '("mr" "list" "--output" "json"))))
+   (let ((data (gitlab-cli-request
+                '("api" "projects/:id/merge_requests"
+                  "--output" "json"))))
      (should (= 2 (length data)))
      (should (equal 12 (gitlab-data-field "iid" (car data)))))))
 
@@ -41,7 +43,9 @@
   (gitlab-test-with-environment
    (let ((process-environment
           (cons "GITLAB_TEST_FAIL=1" process-environment)))
-     (should-error (gitlab-cli-request '("mr" "list" "--output" "json"))
+     (should-error (gitlab-cli-request
+                    '("api" "projects/:id/merge_requests"
+                      "--output" "json"))
                    :type 'gitlab-cli-error))))
 
 (ert-deftest gitlab-cli-request-async-success ()
@@ -49,7 +53,7 @@
   (gitlab-test-with-environment
    (let (done data failure)
      (gitlab-cli-request-async
-      '("mr" "list" "--output" "json")
+      '("api" "projects/:id/merge_requests" "--output" "json")
       (lambda (value) (setq done t data value))
       (lambda (error) (setq done t failure error)))
      (should (gitlab-test-wait (lambda () done)))
@@ -63,44 +67,28 @@
           (cons "GITLAB_TEST_FAIL=1" process-environment))
          done failure)
      (gitlab-cli-request-async
-      '("mr" "list" "--output" "json")
+      '("api" "projects/:id/merge_requests" "--output" "json")
       (lambda (_value) (setq done t))
       (lambda (error) (setq done t failure error)))
      (should (gitlab-test-wait (lambda () done)))
      (should (eq (car failure) 'gitlab-cli-error)))))
 
 (ert-deftest gitlab-cli-repository-arguments ()
-  "A set repository is appended once."
+  "A set repository is appended to a high-level command."
   (let ((gitlab-repository "group/project"))
-    (should (equal '("mr" "list" "--repo" "group/project")
-                   (gitlab-cli--repository-arguments '("mr" "list"))))
-    (should (equal '("mr" "list" "--repo" "mine")
+    (should (equal '("mr" "approve" "12" "--repo" "group/project")
                    (gitlab-cli--repository-arguments
-                    '("mr" "list" "--repo" "mine"))))
-    (should (equal '("mr" "list" "--repo=other/x")
+                    '("mr" "approve" "12")))))
+  (let ((gitlab-repository nil))
+    (should (equal '("mr" "approve" "12")
                    (gitlab-cli--repository-arguments
-                    '("mr" "list" "--repo=other/x"))))
-    (should (equal '("mr" "list" "-Rother/x")
-                   (gitlab-cli--repository-arguments
-                    '("mr" "list" "-Rother/x"))))))
+                    '("mr" "approve" "12"))))))
 
-(ert-deftest gitlab-cli-group-suppresses-repository ()
-  "A group selection wins over the repository, because glab ignores one."
-  (let ((gitlab-repository "group/project"))
-    (should (equal '("mr" "list" "--group" "my-group")
-                   (gitlab-cli--repository-arguments
-                    '("mr" "list" "--group" "my-group"))))
-    (should (equal '("mr" "list" "--group=my-group")
-                   (gitlab-cli--repository-arguments
-                    '("mr" "list" "--group=my-group"))))
-    (should (equal '("mr" "list" "-gmy-group")
-                   (gitlab-cli--repository-arguments
-                    '("mr" "list" "-gmy-group"))))))
-
-(ert-deftest gitlab-cli-host-environment ()
-  "The request environment names the instance of a group request."
-  (let ((gitlab-cli--host "gitlab.example.com"))
-    (should (member "GITLAB_HOST=gitlab.example.com"
+(ert-deftest gitlab-cli-environment ()
+  "A request keeps glab from prompting and names its instance."
+  (should (member "GLAB_NO_PROMPT=1" (gitlab-cli--environment)))
+  (let ((gitlab-cli--host "gitlab.example.com:8443"))
+    (should (member "GITLAB_HOST=gitlab.example.com:8443"
                     (gitlab-cli--environment))))
   (let ((gitlab-cli--host nil))
     (should-not (seq-find (lambda (entry)
@@ -174,6 +162,36 @@
   (let ((gitlab-repository nil))
     (should (equal "projects/:id/merge_requests/1"
                    (gitlab-cli-project-endpoint "merge_requests/1")))))
+
+(ert-deftest gitlab-cli-group-endpoint ()
+  "A group endpoint encodes the group path and keeps the host out."
+  (should (equal "groups/group%2Fsub/merge_requests"
+                 (gitlab-cli-group-endpoint
+                  "group/sub@gitlab.example.com" "merge_requests"))))
+
+(ert-deftest gitlab-cli-query-string ()
+  "Query parameters are joined and percent-encoded."
+  (should-not (gitlab-cli--query-string nil))
+  (should (equal "state=all&labels=bug%20fix"
+                 (gitlab-cli--query-string
+                  '("state=all" "labels=bug fix")))))
+
+(ert-deftest gitlab-cli-api-arguments ()
+  "API arguments encode the endpoint and query."
+  (let ((gitlab-repository "group/project"))
+    (should (equal '("api"
+                     "projects/group%2Fproject/merge_requests?state=all&per_page=100"
+                     "--output" "json")
+                   (gitlab-cli--project-api-arguments
+                    "merge_requests" '("state=all" "per_page=100")))))
+  (let ((gitlab-repository nil))
+    (should (equal '("api" "projects/:id/pipelines" "--output" "json")
+                   (gitlab-cli--project-api-arguments "pipelines"))))
+  (should (equal '("api" "groups/group%2Fsub/issues?state=opened"
+                   "--output" "json")
+                 (gitlab-cli--group-api-arguments
+                  "group/sub@gitlab.example.com" "issues"
+                  '("state=opened")))))
 
 (provide 'gitlab-cli-tests)
 

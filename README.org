@@ -99,10 +99,10 @@ Three global keys are a useful start:
 
 | Command                        | What it shows                                  |
 |--------------------------------+------------------------------------------------|
-| =gitlab-list-merge-requests=     | Merge requests of one project.  =C-u= adds =--all=. |
+| =gitlab-list-merge-requests=     | Merge requests of one project.  =C-u= includes all states. |
 | =gitlab-list-group-merge-requests= | Merge requests of one group.                   |
 | =gitlab-display-merge-request=   | One merge request in its own buffer.           |
-| =gitlab-list-work-items=         | Work items of one project.  =C-u= adds =--all=.    |
+| =gitlab-list-work-items=         | Work items of one project.  =C-u= includes all states. |
 | =gitlab-list-group-work-items=   | Work items of one group.                       |
 | =gitlab-display-work-item=       | One work item in its own buffer.               |
 | =gitlab-list-pipelines=          | Pipelines of one project.                      |

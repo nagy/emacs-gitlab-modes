@@ -151,7 +151,7 @@
          (progn
            (with-current-buffer buffer
              (gitlab-pipeline-list-mode)
-             (setq-local gitlab-list--arguments '("--all"))
+             (setq-local gitlab-list--arguments '("state=all"))
              (gitlab-list--refresh))
            (should (gitlab-test-wait
                     (lambda ()
@@ -161,7 +161,7 @@
              (should (list-mode-goto-key-path '("1003")))
              (let ((record (gitlab-bookmark-tests--record)))
                (should (eq 'pipeline-list (alist-get 'kind (cdr record))))
-               (should (equal '("--all")
+               (should (equal '("state=all")
                               (alist-get 'arguments (cdr record))))
                (should (equal '("Updated" . t)
                               (alist-get 'sort (cdr record))))
@@ -371,14 +371,14 @@ render that shows the job row arrives."
       (gitlab-bookmark-jump
        (list "GitLab Pipelines gitlab-pipeline-list"
              (list (cons 'kind 'pipeline-list)
-                   (cons 'arguments '("--all"))
+                   (cons 'arguments '("state=all"))
                    (cons 'sort '("Status" . nil))
                    (cons 'handler 'gitlab-bookmark-jump)))))
     (should (functionp setup))
     (with-temp-buffer
       (gitlab-pipeline-list-mode)
       (funcall setup)
-      (should (equal '("--all") gitlab-list--arguments))
+      (should (equal '("state=all") gitlab-list--arguments))
       (should (equal '("Status" . nil) (list-mode-sort-key))))))
 
 (ert-deftest gitlab-bookmark-jump-through-bookmark ()

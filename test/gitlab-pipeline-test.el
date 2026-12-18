@@ -1295,7 +1295,7 @@ The list belongs to the project of the pipeline."
 
 (ert-deftest gitlab-pipeline-detail-jobs-ascending ()
   "The job table lists the oldest job first.
-The fixture answers the jobs newest first, as glab does."
+The fixture answers the jobs newest first, as GitLab does."
   (gitlab-test-with-environment
    (let ((buffer (gitlab-pipeline-tests--detail-buffer "1001")))
      (unwind-protect

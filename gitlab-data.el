@@ -299,73 +299,107 @@ SCOPE is a cons of a kind and a context, or nil for a project."
   (declare (pure t) (side-effect-free t))
   (and (eq (car-safe scope) 'group) (cdr scope)))
 
-(defun gitlab--with-scope (scope function)
-  "Bind the instance host of SCOPE around a call of FUNCTION.
-A group request names no repository, so glab needs GITLAB_HOST to
-select an instance of its own."
-  (let ((gitlab-cli--host (when-let* ((group (gitlab--scope-group scope)))
-                            (gitlab-cli-repository-host group))))
-    (funcall function)))
+(defun gitlab--api-host (scope)
+  "Return the instance host for SCOPE or `gitlab-repository', or nil.
+SCOPE names a group with a cons of `group' and a context.  A nil
+context lets glab infer the host from the current repository."
+  (let ((context (or (gitlab--scope-group scope) gitlab-repository)))
+    (when context
+      (or (gitlab-cli-repository-host context)
+          gitlab-cli-default-host))))
+
+(defun gitlab--api-request (arguments scope)
+  "Run an API read request with ARGUMENTS for SCOPE."
+  (let ((gitlab-cli--host (gitlab--api-host scope)))
+    (gitlab-cli-request arguments)))
+
+(defun gitlab--api-request-async (arguments scope success error)
+  "Run an asynchronous API request with ARGUMENTS for SCOPE.
+Deliver the answer to SUCCESS or the condition to ERROR."
+  (let ((gitlab-cli--host (gitlab--api-host scope)))
+    (gitlab-cli-request-async arguments success error)))
+
+(defun gitlab--cli-parameter-p (parameters name)
+  "Return non-nil when PARAMETERS names query parameter NAME."
+  (declare (pure t) (side-effect-free t))
+  (cl-some (lambda (parameter)
+             (or (string= parameter name)
+                 (string-prefix-p (concat name "=") parameter)))
+           parameters))
+
+(defun gitlab--cli-list-parameters (arguments defaults)
+  "Return the query parameters for a list request.
+ARGUMENTS holds extra parameters as \"name=value\" strings.
+DEFAULTS holds \"name=value\" strings; append each default when
+ARGUMENTS does not name that parameter."
+  (let ((parameters (copy-sequence arguments)))
+    (dolist (default defaults)
+      (let ((name (substring default 0 (string-search "=" default))))
+        (unless (gitlab--cli-parameter-p parameters name)
+          (setq parameters (append parameters (list default))))))
+    parameters))
+
+(defun gitlab--cli-set-parameter (parameters name value)
+  "Return PARAMETERS with query parameter NAME set to VALUE.
+Remove existing entries that name NAME, then prepend \"NAME=VALUE\"."
+  (cons (concat name "=" value)
+        (cl-remove-if (lambda (parameter)
+                        (or (string= parameter name)
+                            (string-prefix-p (concat name "=") parameter)))
+                      parameters)))
 
 (defun gitlab--cli-merge-request-list-arguments (arguments scope)
   "Return the glab arguments for a merge request list.
-ARGUMENTS holds extra flags such as --all.  SCOPE names a group, or
-nil for the current project.  A group request asks for one full
-page, because `--paginate' would concatenate several JSON arrays."
-  (let ((group (gitlab--scope-group scope)))
+ARGUMENTS holds extra REST query parameters as \"name=value\"
+strings.  SCOPE names a group, or nil for the current project.
+The request asks for one full page of 100 objects, because
+`--paginate' would concatenate several JSON arrays."
+  (let ((group (gitlab--scope-group scope))
+        (parameters (gitlab--cli-list-parameters
+                     arguments '("state=opened" "per_page=100"))))
     (if group
-        (gitlab-cli--repository-arguments
-         (append (list "mr" "list" "--output" "json"
-                       "--group" (gitlab-cli-repository-path group)
-                       "--per-page" "100")
-                 arguments))
-      (gitlab-cli--repository-arguments
-       (append (list "mr" "list" "--output" "json") arguments)))))
+        (gitlab-cli--group-api-arguments group "merge_requests" parameters)
+      (gitlab-cli--project-api-arguments "merge_requests" parameters))))
 
 (defun gitlab--cli-merge-request-show-arguments (iid)
   "Return the glab arguments for merge request IID."
-  (gitlab-cli--repository-arguments
-   (list "mr" "view" (gitlab-data-id-string iid) "--output" "json")))
+  (gitlab-cli--project-api-arguments
+   (format "merge_requests/%s" (gitlab-data-id-string iid))))
 
 (defun gitlab--cli-merge-request-notes-arguments (iid)
   "Return the glab arguments for the notes of merge request IID.
 The request asks for one full page of 100 notes, because
 `--paginate' would concatenate several JSON arrays and one
 decode cannot read that."
-  (gitlab-cli--repository-arguments
-   (list "api"
-         (gitlab-cli-project-endpoint
-          (format "merge_requests/%s/notes?per_page=100"
-                  (gitlab-data-id-string iid))))))
+  (gitlab-cli--project-api-arguments
+   (format "merge_requests/%s/notes" (gitlab-data-id-string iid))
+   '("per_page=100")))
 
 (defun gitlab-merge-request-list (&optional arguments scope)
   "Return the merge requests of the current project or of a group.
-ARGUMENTS holds extra glab flags, and SCOPE names a group with a
-cons of `group' and a context.  This synchronous call serves prompts
-and tests; display buffers use `gitlab-merge-request-list-async'."
+ARGUMENTS holds extra REST query parameters, and SCOPE names a
+group with a cons of `group' and a context.  This synchronous call
+serves prompts and tests; display buffers use
+`gitlab-merge-request-list-async'."
   (gitlab--with-backend
-   (gitlab--with-scope
-    scope
-    (lambda ()
-      (mapcar #'gitlab-merge-request-from-json
-              (gitlab-cli-request
-               (gitlab--cli-merge-request-list-arguments
-                arguments scope)))))))
+   (mapcar #'gitlab-merge-request-from-json
+           (gitlab--api-request
+            (gitlab--cli-merge-request-list-arguments arguments scope)
+            scope))))
 
 (defun gitlab-merge-request-list-async (success error &optional arguments scope)
   "Fetch the merge request list and deliver it to SUCCESS or ERROR.
-ARGUMENTS holds extra glab flags, and SCOPE names a group with a cons
-of `group' and a context.  Return the process object."
+ARGUMENTS holds extra REST query parameters, and SCOPE names a
+group with a cons of `group' and a context.  Return the process
+object."
   (gitlab--with-backend
-   (gitlab--with-scope
+   (gitlab--api-request-async
+    (gitlab--cli-merge-request-list-arguments arguments scope)
     scope
-    (lambda ()
-      (gitlab-cli-request-async
-       (gitlab--cli-merge-request-list-arguments arguments scope)
-       (lambda (data)
-         (funcall success
-                  (mapcar #'gitlab-merge-request-from-json data)))
-       error)))))
+    (lambda (data)
+      (funcall success
+               (mapcar #'gitlab-merge-request-from-json data)))
+    error)))
 
 (defun gitlab-merge-request-show (iid)
   "Return one merge request by IID.
@@ -373,15 +407,16 @@ IID is the project-scoped number that the web interface writes
 as !123."
   (gitlab--with-backend
    (gitlab-merge-request-from-json
-    (gitlab-cli-request
-     (gitlab--cli-merge-request-show-arguments iid)))))
+    (gitlab--api-request
+     (gitlab--cli-merge-request-show-arguments iid) nil))))
 
 (defun gitlab-merge-request-show-async (iid success error)
   "Fetch merge request IID and deliver it to SUCCESS or ERROR.
 Return the process object."
   (gitlab--with-backend
-   (gitlab-cli-request-async
+   (gitlab--api-request-async
     (gitlab--cli-merge-request-show-arguments iid)
+    nil
     (lambda (data)
       (funcall success (gitlab-merge-request-from-json data)))
     error)))
@@ -391,16 +426,17 @@ Return the process object."
 The notes endpoint returns a JSON array in creation order."
   (gitlab--with-backend
    (gitlab-note-list-from-json
-    (gitlab-cli-request
-     (gitlab--cli-merge-request-notes-arguments iid)))))
+    (gitlab--api-request
+     (gitlab--cli-merge-request-notes-arguments iid) nil))))
 
 (defun gitlab-merge-request-notes-async (iid success error)
   "Fetch the notes of merge request IID and deliver them.
 SUCCESS receives the JSON array, ERROR a condition.  Return the
 process object."
   (gitlab--with-backend
-   (gitlab-cli-request-async
+   (gitlab--api-request-async
     (gitlab--cli-merge-request-notes-arguments iid)
+    nil
     (lambda (notes)
       (funcall success (gitlab-note-list-from-json notes)))
     error)))
@@ -446,9 +482,9 @@ ERROR receives a condition.  Return the process object."
 
 (defun gitlab-merge-request-list-cached (&optional arguments scope)
   "Return the cached merge request list, fetching it when stale.
-ARGUMENTS holds extra glab flags, and SCOPE names a group with a cons
-of `group' and a context.  Prompts use this; display buffers never
-do."
+ARGUMENTS holds extra REST query parameters, and SCOPE names a
+group with a cons of `group' and a context.  Prompts use this;
+display buffers never do."
   (gitlab--cached (gitlab--list-cache-key 'merge-request arguments scope)
                   (lambda () (gitlab-merge-request-list arguments scope))))
 
@@ -457,59 +493,52 @@ do."
 ;; GitLab renamed the issue object to work item, and the web interface
 ;; now writes /-/work_items/12.  The stable transport is still the
 ;; issue REST endpoint, so one work item is one issue and the list
-;; shows the issue types alone.  The `glab work-items' command stays
+;; shows the issue types alone.  The work-items endpoint stays
 ;; experimental and answers too few fields for a detail buffer.
 
 (defun gitlab--cli-work-item-list-arguments (arguments scope)
   "Return the glab arguments for a work item list.
-ARGUMENTS holds extra flags such as --all.  SCOPE names a group, or
-nil for the current project.  A group request asks for one full
-page, because `--paginate' would concatenate several JSON arrays."
-  (let ((group (gitlab--scope-group scope)))
+ARGUMENTS holds extra REST query parameters as \"name=value\"
+strings.  SCOPE names a group, or nil for the current project.
+The request asks for one full page of 100 objects, because
+`--paginate' would concatenate several JSON arrays."
+  (let ((group (gitlab--scope-group scope))
+        (parameters (gitlab--cli-list-parameters
+                     arguments '("state=opened" "per_page=100"))))
     (if group
-        (gitlab-cli--repository-arguments
-         (append (list "issue" "list" "--output" "json"
-                       "--group" (gitlab-cli-repository-path group)
-                       "--per-page" "100")
-                 arguments))
-      (gitlab-cli--repository-arguments
-       (append (list "issue" "list" "--output" "json"
-                     "--per-page" "100")
-               arguments)))))
+        (gitlab-cli--group-api-arguments group "issues" parameters)
+      (gitlab-cli--project-api-arguments "issues" parameters))))
 
 (defun gitlab--cli-work-item-show-arguments (iid)
   "Return the glab arguments for work item IID."
-  (gitlab-cli--repository-arguments
-   (list "issue" "view" (gitlab-data-id-string iid) "--output" "json")))
+  (gitlab-cli--project-api-arguments
+   (format "issues/%s" (gitlab-data-id-string iid))))
 
 (defun gitlab-work-item-list (&optional arguments scope)
   "Return the work items of the current project or of a group.
-ARGUMENTS holds extra glab flags, and SCOPE names a group with a
-cons of `group' and a context.  This synchronous call serves prompts
-and tests; display buffers use `gitlab-work-item-list-async'."
+ARGUMENTS holds extra REST query parameters, and SCOPE names a
+group with a cons of `group' and a context.  This synchronous call
+serves prompts and tests; display buffers use
+`gitlab-work-item-list-async'."
   (gitlab--with-backend
-   (gitlab--with-scope
-    scope
-    (lambda ()
-      (mapcar #'gitlab-work-item-from-json
-              (gitlab-cli-request
-               (gitlab--cli-work-item-list-arguments
-                arguments scope)))))))
+   (mapcar #'gitlab-work-item-from-json
+           (gitlab--api-request
+            (gitlab--cli-work-item-list-arguments arguments scope)
+            scope))))
 
 (defun gitlab-work-item-list-async (success error &optional arguments scope)
   "Fetch the work item list and deliver it to SUCCESS or ERROR.
-ARGUMENTS holds extra glab flags, and SCOPE names a group with a cons
-of `group' and a context.  Return the process object."
+ARGUMENTS holds extra REST query parameters, and SCOPE names a
+group with a cons of `group' and a context.  Return the process
+object."
   (gitlab--with-backend
-   (gitlab--with-scope
+   (gitlab--api-request-async
+    (gitlab--cli-work-item-list-arguments arguments scope)
     scope
-    (lambda ()
-      (gitlab-cli-request-async
-       (gitlab--cli-work-item-list-arguments arguments scope)
-       (lambda (data)
-         (funcall success
-                  (mapcar #'gitlab-work-item-from-json data)))
-       error)))))
+    (lambda (data)
+      (funcall success
+               (mapcar #'gitlab-work-item-from-json data)))
+    error)))
 
 (defun gitlab-work-item-show (iid)
   "Return one work item by IID.
@@ -517,24 +546,25 @@ IID is the project-scoped number that the web interface writes in a
 `/-/work_items/12' URL."
   (gitlab--with-backend
    (gitlab-work-item-from-json
-    (gitlab-cli-request
-     (gitlab--cli-work-item-show-arguments iid)))))
+    (gitlab--api-request
+     (gitlab--cli-work-item-show-arguments iid) nil))))
 
 (defun gitlab-work-item-show-async (iid success error)
   "Fetch work item IID and deliver it to SUCCESS or ERROR.
 Return the process object."
   (gitlab--with-backend
-   (gitlab-cli-request-async
+   (gitlab--api-request-async
     (gitlab--cli-work-item-show-arguments iid)
+    nil
     (lambda (data)
       (funcall success (gitlab-work-item-from-json data)))
     error)))
 
 (defun gitlab-work-item-list-cached (&optional arguments scope)
   "Return the cached work item list, fetching it when stale.
-ARGUMENTS holds extra glab flags, and SCOPE names a group with a cons
-of `group' and a context.  Prompts use this; display buffers never
-do."
+ARGUMENTS holds extra REST query parameters, and SCOPE names a
+group with a cons of `group' and a context.  Prompts use this;
+display buffers never do."
   (gitlab--cached (gitlab--list-cache-key 'work-item arguments scope)
                   (lambda () (gitlab-work-item-list arguments scope))))
 
@@ -542,44 +572,45 @@ do."
 
 (defun gitlab--cli-pipeline-list-arguments (arguments)
   "Return the glab arguments for a pipeline list.
-ARGUMENTS holds extra flags such as --status=failed."
-  (gitlab-cli--repository-arguments
-   (append (list "ci" "list" "--output" "json") arguments)))
+ARGUMENTS holds extra REST query parameters as \"name=value\"
+strings.  The request asks for one full page of 100 objects,
+because `--paginate' would concatenate several JSON arrays."
+  (gitlab-cli--project-api-arguments
+   "pipelines"
+   (gitlab--cli-list-parameters arguments '("per_page=100"))))
 
 (defun gitlab--cli-pipeline-show-arguments (pipeline-id)
   "Return the glab arguments for pipeline PIPELINE-ID."
-  (gitlab-cli--repository-arguments
-   (list "ci" "get"
-         "--pipeline-id" (gitlab-data-id-string pipeline-id)
-         "--output" "json")))
+  (gitlab-cli--project-api-arguments
+   (format "pipelines/%s" (gitlab-data-id-string pipeline-id))))
 
 (defun gitlab--cli-pipeline-jobs-arguments (pipeline-id)
   "Return the glab arguments for the jobs of pipeline PIPELINE-ID.
 The request asks for one full page of 100 jobs, because
 `--paginate' would concatenate several JSON arrays and one
 decode cannot read that."
-  (gitlab-cli--repository-arguments
-   (list "api"
-         (gitlab-cli-project-endpoint
-          (format "pipelines/%s/jobs?per_page=100"
-                  (gitlab-data-id-string pipeline-id))))))
+  (gitlab-cli--project-api-arguments
+   (format "pipelines/%s/jobs" (gitlab-data-id-string pipeline-id))
+   '("per_page=100")))
 
 (defun gitlab-pipeline-list (&optional arguments)
   "Return the pipelines of the current project.
-ARGUMENTS holds extra glab flags.  This synchronous call serves
-prompts and tests; display buffers use
+ARGUMENTS holds extra REST query parameters.  This synchronous call
+serves prompts and tests; display buffers use
 `gitlab-pipeline-list-async'."
   (gitlab--with-backend
    (mapcar #'gitlab-pipeline-from-json
-           (gitlab-cli-request
-            (gitlab--cli-pipeline-list-arguments arguments)))))
+           (gitlab--api-request
+            (gitlab--cli-pipeline-list-arguments arguments) nil))))
 
 (defun gitlab-pipeline-list-async (success error &optional arguments)
   "Fetch the pipeline list and deliver it to SUCCESS or ERROR.
-ARGUMENTS holds extra glab flags.  Return the process object."
+ARGUMENTS holds extra REST query parameters.  Return the process
+object."
   (gitlab--with-backend
-   (gitlab-cli-request-async
+   (gitlab--api-request-async
     (gitlab--cli-pipeline-list-arguments arguments)
+    nil
     (lambda (data)
       (funcall success
                (mapcar #'gitlab-pipeline-from-json data)))
@@ -587,18 +618,18 @@ ARGUMENTS holds extra glab flags.  Return the process object."
 
 (defun gitlab-pipeline-show (pipeline-id)
   "Return one pipeline by PIPELINE-ID, with its jobs when present.
-When glab omits the jobs field, fetch them from the jobs
-endpoint and merge the array into the answer."
+When the pipeline answer omits the jobs field, fetch them from the
+jobs endpoint and merge the array into the answer."
   (gitlab--with-backend
-   (let ((data (gitlab-cli-request
-                (gitlab--cli-pipeline-show-arguments pipeline-id))))
+   (let ((data (gitlab--api-request
+                (gitlab--cli-pipeline-show-arguments pipeline-id) nil)))
      (gitlab-pipeline-from-json
       (if (assq 'jobs data)
           data
         (gitlab-data-set-field
          "jobs" data
-         (gitlab-cli-request
-          (gitlab--cli-pipeline-jobs-arguments pipeline-id))))))))
+         (gitlab--api-request
+          (gitlab--cli-pipeline-jobs-arguments pipeline-id) nil)))))))
 
 (defun gitlab-pipeline-show-async (pipeline-id success error)
   "Fetch pipeline PIPELINE-ID and deliver it to SUCCESS or ERROR.
@@ -609,15 +640,17 @@ jobs request in the `gitlab-cli-follow-up' property, so
   (gitlab--with-backend
    (let (process)
      (setq process
-           (gitlab-cli-request-async
+           (gitlab--api-request-async
             (gitlab--cli-pipeline-show-arguments pipeline-id)
+            nil
             (lambda (data)
               (if (assq 'jobs data)
                   (funcall success
                            (gitlab-pipeline-from-json data))
                 (let ((jobs-process
-                       (gitlab-cli-request-async
+                       (gitlab--api-request-async
                         (gitlab--cli-pipeline-jobs-arguments pipeline-id)
+                        nil
                         (lambda (jobs)
                           (gitlab-data-set-field "jobs" data jobs)
                           ;; Two answers merged: no single glab text
@@ -637,23 +670,24 @@ jobs request in the `gitlab-cli-follow-up' property, so
   "Return the jobs of pipeline PIPELINE-ID."
   (gitlab--with-backend
    (gitlab-job-list-from-json
-    (gitlab-cli-request
-     (gitlab--cli-pipeline-jobs-arguments pipeline-id)))))
+    (gitlab--api-request
+     (gitlab--cli-pipeline-jobs-arguments pipeline-id) nil))))
 
 (defun gitlab-pipeline-jobs-async (pipeline-id success error)
   "Fetch the jobs of pipeline PIPELINE-ID.
 SUCCESS receives the JSON array, ERROR a condition.  Return the
 process object."
   (gitlab--with-backend
-   (gitlab-cli-request-async
+   (gitlab--api-request-async
     (gitlab--cli-pipeline-jobs-arguments pipeline-id)
+    nil
     (lambda (jobs)
       (funcall success (gitlab-job-list-from-json jobs)))
     error)))
 
 (defun gitlab-pipeline-list-cached (&optional arguments)
   "Return the cached pipeline list, fetching it when stale.
-ARGUMENTS holds extra glab flags."
+ARGUMENTS holds extra REST query parameters."
   (gitlab--cached (gitlab--list-cache-key 'pipeline arguments nil)
                   (lambda () (gitlab-pipeline-list arguments))))
 
@@ -661,10 +695,8 @@ ARGUMENTS holds extra glab flags."
 
 (defun gitlab--cli-job-show-arguments (job-id)
   "Return the glab arguments for the details of JOB-ID."
-  (gitlab-cli--repository-arguments
-   (list "api"
-         (gitlab-cli-project-endpoint
-          (format "jobs/%s" (gitlab-data-id-string job-id))))))
+  (gitlab-cli--project-api-arguments
+   (format "jobs/%s" (gitlab-data-id-string job-id))))
 
 (defun gitlab--cli-job-trace-arguments (job-id)
   "Return the glab arguments for the trace of JOB-ID."
@@ -677,15 +709,16 @@ The answer holds the `pipeline' object that owns the job, so a
 caller can name the parent pipeline of a job log."
   (gitlab--with-backend
    (gitlab-job-from-json
-    (gitlab-cli-request (gitlab--cli-job-show-arguments job-id)))))
+    (gitlab--api-request (gitlab--cli-job-show-arguments job-id) nil))))
 
 (defun gitlab-job-show-async (job-id success error)
   "Fetch the details of JOB-ID and deliver them.
 SUCCESS receives the decoded answer, ERROR a condition.  Return
 the process object."
   (gitlab--with-backend
-   (gitlab-cli-request-async
+   (gitlab--api-request-async
     (gitlab--cli-job-show-arguments job-id)
+    nil
     (lambda (data)
       (funcall success (gitlab-job-from-json data)))
     error)))

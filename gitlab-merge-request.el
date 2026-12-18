@@ -30,8 +30,8 @@
 ;; collection.  Both refresh themselves through the base modes of
 ;; gitlab-mode.el.
 ;;
-;; The detail buffer renders every field of `glab mr view --output
-;; json' as a field table.  Nested objects become one readable line:
+;; The detail buffer renders every field of the merge request REST
+;; answer as a field table.  Nested objects become one readable line:
 ;; a user yields Name (@username), a milestone yields its title and a
 ;; pipeline yields #ID status with a link to the pipeline buffer.
 ;;
@@ -64,9 +64,9 @@
 ;;
 ;; `gitlab-list-merge-requests' shows one project and
 ;; `gitlab-list-group-merge-requests' shows one group, with a Project
-;; column first and the full identifier as row ID.  Both take C-u for
-;; --all.  Filters such as a label live in
-;; `gitlab-merge-request-list-arguments'.
+;; column first and the full identifier as row ID.  Both take C-u to
+;; include closed and merged requests.  Filters such as a label live in
+;; `gitlab-merge-request-list-arguments' as REST query parameters.
 ;;
 ;; The Title cell of a draft merge request carries `gitlab-draft'.  A
 ;; merge request with a merge conflict shows
@@ -155,10 +155,11 @@ merge, and it merges cleanly with a merge commit."
   :group 'gitlab)
 
 (defcustom gitlab-merge-request-list-arguments nil
-  "Extra glab arguments for the merge request list.
-The value is a list of strings, for example (\"--all\").  A
-prefix argument on `gitlab-list-merge-requests' adds --all for
-that invocation only."
+  "Extra REST query parameters for the merge request list.
+The value is a list of strings of the form \"name=value\", for
+example (\"state=closed\") or (\"labels=bug\").  A prefix argument
+on `gitlab-list-merge-requests' adds state=all for that invocation
+only."
   :type '(repeat string)
   :group 'gitlab)
 
@@ -592,7 +593,8 @@ CONTEXT is a plist with :all, :repository and :scope."
          (repository (plist-get context :repository))
          (scope (plist-get context :scope))
          (arguments (if all
-                        (cons "--all" gitlab-merge-request-list-arguments)
+                        (gitlab--cli-set-parameter
+                         gitlab-merge-request-list-arguments "state" "all")
                       gitlab-merge-request-list-arguments)))
     (if scope
         (gitlab-list--show
@@ -612,9 +614,9 @@ CONTEXT is a plist with :all, :repository and :scope."
 (defun gitlab-list-merge-requests (&optional all)
   "Display the merge requests of the current project.
 With prefix argument ALL, include closed and merged requests by
-adding --all to the glab arguments.  A directory without a project
-context prompts for the project, because neither a Git remote nor
-`gitlab-repository' names one."
+setting state=all in the query parameters.  A directory without a
+project context prompts for the project, because neither a Git
+remote nor `gitlab-repository' names one."
   (interactive "P")
   (let ((repository (unless (gitlab-git-context)
                       (gitlab-read-repository))))
@@ -626,11 +628,11 @@ context prompts for the project, because neither a Git remote nor
 ;;;###autoload
 (defun gitlab-list-group-merge-requests (&optional all)
   "Display the merge requests of a group.
-The command reads a group context and asks glab for the merge
+The command reads a group context and asks GitLab for the merge
 requests of that group, so one buffer holds the merge requests of
 many projects.  A Project column comes first, because a row alone
 names no project.  With prefix argument ALL, include closed and
-merged requests by adding --all to the glab arguments."
+merged requests by setting state=all in the query parameters."
   (interactive "P")
   (let ((group (gitlab-read-group
                 nil (and (eq gitlab--scope 'group) gitlab--context))))

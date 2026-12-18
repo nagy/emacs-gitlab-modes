@@ -27,11 +27,11 @@
 
 ;; Work item views.  GitLab renamed the issue object to work item, and
 ;; the web interface writes a work item as /-/work_items/12.  The
-;; package reads the issue REST endpoint, because `glab issue' is the
-;; stable command and answers every field of the object.  The
-;; experimental `glab work-items' command covers every work item type
-;; but answers five fields, so it serves no detail buffer.  A work item
-;; family therefore lists and displays issues.
+;; package reads the issue REST endpoint, because it is the stable
+;; transport and answers every field of the object.  The work-items
+;; endpoint covers every work item type but answers too few fields for
+;; a detail buffer.  A work item family therefore lists and displays
+;; issues.
 ;;
 ;; `gitlab-work-item-mode' displays one work item per buffer and
 ;; `gitlab-work-item-list-mode' displays the collection.  Both refresh
@@ -49,8 +49,9 @@
 ;;
 ;; `gitlab-list-work-items' shows one project and
 ;; `gitlab-list-group-work-items' shows one group, with a Project
-;; column first.  Both take C-u for --all.  Filters live in
-;; `gitlab-work-item-list-arguments'.  The IID cell writes %12.
+;; column first.  Both take C-u to include closed items.  Filters live
+;; in `gitlab-work-item-list-arguments' as REST query parameters.  The
+;; IID cell writes %12.
 
 ;;; Code:
 
@@ -71,9 +72,10 @@ renamed buffer stays reachable."
   :group 'gitlab)
 
 (defcustom gitlab-work-item-list-arguments nil
-  "Extra glab arguments for the work item list.
-The value is a list of strings, for example (\"--all\").  A prefix
-argument on `gitlab-list-work-items' adds --all for that invocation
+  "Extra REST query parameters for the work item list.
+The value is a list of strings of the form \"name=value\", for
+example (\"state=closed\") or (\"labels=bug\").  A prefix argument
+on `gitlab-list-work-items' adds state=all for that invocation
 only."
   :type '(repeat string)
   :group 'gitlab)
@@ -224,7 +226,8 @@ CONTEXT is a plist with :all, :repository and :scope."
          (repository (plist-get context :repository))
          (scope (plist-get context :scope))
          (arguments (if all
-                        (cons "--all" gitlab-work-item-list-arguments)
+                        (gitlab--cli-set-parameter
+                         gitlab-work-item-list-arguments "state" "all")
                       gitlab-work-item-list-arguments)))
     (if scope
         (gitlab-list--show
@@ -245,9 +248,9 @@ CONTEXT is a plist with :all, :repository and :scope."
   "Display the work items of the current project.
 A work item is an issue, and the web interface writes it in a
 `/-/work_items/12' URL.  With prefix argument ALL, include closed
-work items by adding --all to the glab arguments.  A directory
-without a project context prompts for the project, because neither a
-Git remote nor `gitlab-repository' names one."
+work items by setting state=all in the query parameters.  A
+directory without a project context prompts for the project,
+because neither a Git remote nor `gitlab-repository' names one."
   (interactive "P")
   (let ((repository (unless (gitlab-git-context)
                       (gitlab-read-repository))))
@@ -259,11 +262,11 @@ Git remote nor `gitlab-repository' names one."
 ;;;###autoload
 (defun gitlab-list-group-work-items (&optional all)
   "Display the work items of a group.
-The command reads a group context and asks glab for the issues of
+The command reads a group context and asks GitLab for the issues of
 that group, so one buffer holds the work items of many projects.  A
 Project column comes first, because a row alone names no project.
-With prefix argument ALL, include closed work items by adding --all
-to the glab arguments."
+With prefix argument ALL, include closed work items by setting
+state=all in the query parameters."
   (interactive "P")
   (let ((group (gitlab-read-group
                 nil (and (eq gitlab--scope 'group) gitlab--context))))

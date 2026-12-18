@@ -21,21 +21,37 @@ case "$arguments" in
     read -r -a argv <<< "$arguments"
     printf '✓ Merged merge request !%s\n' "${argv[2]}"
     ;;
-  *"mr list"*) cat "$fixture_dir/mr-list.json" ;;
-  *"mr view"*) cat "$fixture_dir/mr-view.json" ;;
-  *"issue list"*) cat "$fixture_dir/work-item-list.json" ;;
-  *"issue view"*) cat "$fixture_dir/work-item-view.json" ;;
-  *"merge_requests/"*"/notes"*) cat "$fixture_dir/mr-notes.json" ;;
-  *"ci list"*) cat "$fixture_dir/ci-list.json" ;;
-  *"ci get"*)
+  *"api "*"/merge_requests/"*"/notes"*)
+    cat "$fixture_dir/mr-notes.json"
+    ;;
+  *"api "*"/merge_requests/"*)
+    cat "$fixture_dir/mr-view.json"
+    ;;
+  *"api "*"/merge_requests"*)
+    cat "$fixture_dir/mr-list.json"
+    ;;
+  *"api "*"/issues/"*)
+    cat "$fixture_dir/work-item-view.json"
+    ;;
+  *"api "*"/issues"*)
+    cat "$fixture_dir/work-item-list.json"
+    ;;
+  *"api "*"/pipelines/"*"/jobs"*)
+    cat "$fixture_dir/${GITLAB_TEST_PIPELINE_JOBS:-pipeline-jobs.json}"
+    ;;
+  *"api "*"/pipelines/"*)
     if [[ -n "${GITLAB_TEST_NO_JOBS:-}" ]]; then
       cat "$fixture_dir/ci-get-nojobs.json"
     else
       cat "$fixture_dir/ci-get.json"
     fi
     ;;
-  *"pipelines/"*"/jobs"*) cat "$fixture_dir/${GITLAB_TEST_PIPELINE_JOBS:-pipeline-jobs.json}" ;;
-  *"jobs/"*) cat "$fixture_dir/job-show.json" ;;
+  *"api "*"/pipelines"*)
+    cat "$fixture_dir/ci-list.json"
+    ;;
+  *"api "*"/jobs/"*)
+    cat "$fixture_dir/job-show.json"
+    ;;
   *"ci trace"*) cat "$fixture_dir/${GITLAB_TEST_TRACE:-job-trace.txt}" ;;
   *)
     printf 'mock-glab: unknown arguments: %s\n' "$arguments" >&2

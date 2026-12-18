@@ -929,7 +929,7 @@ selection.  A nil value, the default, ignores the region.  A mouse
 click names one row, so it never calls this function.")
 
 (defvar-local gitlab-list--arguments nil
-  "Extra glab arguments of the current list buffer.")
+  "Extra REST query parameters of the current list buffer.")
 
 (defvar-local gitlab--selection-end-function nil
   "Function that returns the end of the active selection of the buffer.
