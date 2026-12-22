@@ -668,7 +668,7 @@ decoded merge request answers."
                                   (gitlab-git-tests--data (cdr repo))))))
              (cells (list-row-cells (car (list-row-children (car rows)))
                                     gitlab-merge-request-list-format)))
-        (should (equal "Commit 6666666 not found locally."
+        (should (equal "6666666 not found"
                        (substring-no-properties (aref cells 0))))))))
 
 

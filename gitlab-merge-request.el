@@ -396,7 +396,7 @@ The text names the commit, so a reader knows what to fetch.  It
 names the head alone when the answer carries no commit."
   (declare (side-effect-free t))
   (if (and (stringp sha) (not (string-empty-p sha)))
-      (format "Commit %s not found locally."
+      (format "%s not found"
               (substring sha 0 (min 7 (length sha))))
     "No local commit."))
 
