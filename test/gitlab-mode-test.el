@@ -1426,6 +1426,8 @@ action itself, and a detail buffer binds that action around
                  (command-modes #'gitlab-open-at-point)))
   (should (equal '(gitlab-detail-mode)
                  (command-modes #'gitlab-mouse-open-at-point)))
+  (should (equal '(gitlab-detail-mode)
+                 (command-modes #'gitlab-mouse-visit-or-set-point)))
   (should (equal '(gitlab-detail-mode) (command-modes #'gitlab-open-web)))
   (should (equal '(gitlab-detail-mode) (command-modes #'gitlab-pop)))
   (should-not (command-modes #'gitlab-copy-id))

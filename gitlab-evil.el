@@ -244,19 +244,22 @@ region into account on its own."
   "Install the evil bindings of GitLab detail buffers.
 Do not enable this mode directly: enable `gitlab-evil-mode'."
   :group 'gitlab
-  :lighter nil)
+  :lighter nil
+  :interactive nil)
 
 (define-minor-mode gitlab-evil-list-mode
   "Install the evil bindings of GitLab list buffers.
 Do not enable this mode directly: enable `gitlab-evil-mode'."
   :group 'gitlab
-  :lighter nil)
+  :lighter nil
+  :interactive nil)
 
 (define-minor-mode gitlab-evil-job-log-mode
   "Install the evil bindings of GitLab job log buffers.
 Do not enable this mode directly: enable `gitlab-evil-mode'."
   :group 'gitlab
-  :lighter nil)
+  :lighter nil
+  :interactive nil)
 
 (defun gitlab-evil--bind (state mode keys)
   "Bind STATE's evil keys for MODE from the KEYS list."
@@ -345,6 +348,7 @@ hook.  The package never requires evil.  The autoloaded
 `gitlab-evil-auto-setup' calls this mode once evil is loaded."
   :global t
   :group 'gitlab
+  :interactive (gitlab-detail-mode gitlab-list-mode gitlab-job-log-mode)
   (if gitlab-evil-mode
       (progn
         (add-hook 'after-change-major-mode-hook

@@ -352,6 +352,15 @@ account on its own."
      (should-not gitlab--selection-end-function))))
 
 
+(ert-deftest gitlab-evil-command-modes ()
+  "The evil layer hides its local modes and tags its global mode."
+  (dolist (mode '(gitlab-evil-detail-mode
+                  gitlab-evil-list-mode
+                  gitlab-evil-job-log-mode))
+    (should-not (commandp mode)))
+  (should (equal (command-modes 'gitlab-evil-mode)
+                 '(gitlab-detail-mode gitlab-list-mode gitlab-job-log-mode))))
+
 (provide 'gitlab-evil-tests)
 
 ;;; gitlab-evil-test.el ends here

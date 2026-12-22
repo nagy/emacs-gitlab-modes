@@ -2292,7 +2292,7 @@ a web URL opens the browser."
 A detail mode that renders no `list-detail-row' keeps plain mouse
 selection, so a click on a merge request or pipeline line sets point
 without asking for a row."
-  (interactive "e")
+  (interactive "e" gitlab-detail-mode)
   (mouse-set-point event)
   (when (and list-detail-row (list-value-at-point))
     (list-detail-visit-value)))
