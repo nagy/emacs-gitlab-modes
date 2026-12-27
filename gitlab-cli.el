@@ -422,8 +422,11 @@ exit status signals `gitlab-cli-error'; an expired timeout signals
                    (setq timed-out t)
                    (when (process-live-p process)
                      (delete-process process)))))
-          (while (process-live-p process)
-            (accept-process-output process 0.1))
+          ;; Drain before checking liveness: the process may already have
+          ;; exited with its output still buffered.
+          (while (progn
+                   (accept-process-output process 0.1)
+                   (process-live-p process)))
           (when (timerp timer)
             (cancel-timer timer))
           (when timed-out

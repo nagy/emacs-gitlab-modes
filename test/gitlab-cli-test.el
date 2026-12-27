@@ -38,6 +38,19 @@
      (should (stringp text))
      (should (string-match-p "step 2" text)))))
 
+(ert-deftest gitlab-cli-request-drains-exited-process ()
+  "Return output when the process exits before the wait loop."
+  (gitlab-test-with-environment
+   (let ((original-make-process (symbol-function 'make-process)))
+     (cl-letf (((symbol-function 'make-process)
+                (lambda (&rest arguments)
+                  (let ((process (apply original-make-process arguments)))
+                    (while (process-live-p process))
+                    process))))
+       (let ((text (gitlab-cli-request '("ci" "trace" "1") 'text)))
+         (should (stringp text))
+         (should (string-match-p "step 2" text)))))))
+
 (ert-deftest gitlab-cli-request-error ()
   "A non-zero exit signals `gitlab-cli-error'."
   (gitlab-test-with-environment
