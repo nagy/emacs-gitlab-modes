@@ -157,6 +157,31 @@ read as a badge."
       (should (equal "2026-10-31 20:57:30" text))
       (should (eq 'gitlab-date (get-text-property 0 'face text))))))
 
+(ert-deftest gitlab-mode-date-keeps-a-propertized-stamp ()
+  "A timestamp keeps the properties that `list-format-time' returns."
+  (let ((stamp (concat (propertize "261031"
+                                   'face '(:foreground "#00a3a0"))
+                       (propertize "205730"
+                                   'face '(italic org-agenda-date)))))
+    (put-text-property 0 (length stamp) 'help-echo
+                       "2026-10-31 20:57:30" stamp)
+    (cl-letf (((symbol-function 'list-format-time)
+               (lambda (&rest _) stamp)))
+      (let ((cell (gitlab-list--date-cell
+                   "2026-10-31T20:57:30.763Z")))
+        (should (equal (substring-no-properties stamp)
+                       (substring-no-properties cell)))
+        (should (eq (get-text-property 0 'face cell)
+                    (get-text-property 0 'face stamp)))
+        (should (equal "2026-10-31 20:57:30"
+                       (get-text-property 0 'help-echo cell))))
+      (let ((text (gitlab--format-field-value
+                   'updated_at "2026-10-31T20:57:30.763Z")))
+        (should (eq (get-text-property 0 'face text)
+                    (get-text-property 0 'face stamp)))
+        (should (equal "2026-10-31 20:57:30"
+                       (get-text-property 0 'help-echo text)))))))
+
 (ert-deftest gitlab-mode-id-field-face ()
   "Identifier fields carry `gitlab-id'."
   (dolist (key '(id iid project_id sha before_sha merge_commit_sha))

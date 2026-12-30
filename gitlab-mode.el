@@ -1677,9 +1677,33 @@ list and a string keep their plain text."
 `face' names FACE for a caller that reads a text property, and
 `font-lock-face' keeps the paint.  `magit-section-mode' sets
 `font-lock-defaults', so `font-lock-mode' turns on in a detail
-buffer, and fontification removes a plain `face' property."
+buffer, and fontification removes a plain `face' property.  A run
+that already carries a face keeps it, so a stamped timestamp
+survives."
   (declare (pure t) (side-effect-free t))
-  (propertize string 'face face 'font-lock-face face))
+  (let* ((text (copy-sequence string))
+         (position 0)
+         (end (length text)))
+    (while (< position end)
+      (let* ((next-face (or (next-single-property-change
+                             position 'face text end)
+                            end))
+             (next-lock (or (next-single-property-change
+                             position 'font-lock-face text end)
+                            end))
+             (next (min next-face next-lock))
+             (existing (or (get-text-property position 'face text)
+                           (get-text-property position 'font-lock-face text))))
+        (if existing
+            (progn
+              (unless (get-text-property position 'face text)
+                (put-text-property position next 'face existing text))
+              (unless (get-text-property position 'font-lock-face text)
+                (put-text-property position next 'font-lock-face existing text)))
+          (put-text-property position next 'face face text)
+          (put-text-property position next 'font-lock-face face text))
+        (setq position next)))
+    text))
 
 (defun gitlab--format-author (value)
   "Return author VALUE as display text with the `gitlab-author' face.
@@ -1741,6 +1765,21 @@ ref of a tag takes `gitlab-tag'."
                                   'gitlab-branch))
     (gitlab--format-value value)))
 
+(defun gitlab--date-value (value)
+  "Return timestamp VALUE as a `list-time' value or display text.
+VALUE is the ISO 8601 text of a GitLab answer or of `git log %aI'.
+A text that is no timestamp stays as it is."
+  (declare (side-effect-free t))
+  (if (stringp value)
+      (let ((time (ignore-errors (date-to-time value))))
+        (if time
+            (list-time-create :time time
+                              :format "%Y-%m-%d %H:%M:%S"
+                              :zone t
+                              :face 'gitlab-date)
+          value))
+    (gitlab--format-value value)))
+
 (defun gitlab--format-date (value)
   "Return timestamp VALUE in one readable form.
 VALUE is the ISO 8601 text of a GitLab answer or of `git log %aI',
@@ -1749,13 +1788,10 @@ instant, so both print in the same clock.  The clock is UTC,
 because a GitLab answer is UTC and the timestamp prefix of a job
 trace shows UTC too.  A text that is no timestamp returns as it
 is."
-  (declare (side-effect-free t))
-  (if (stringp value)
-      (let ((time (ignore-errors (date-to-time value))))
-        (if time
-            (format-time-string "%Y-%m-%d %H:%M:%S" time t)
-          value))
-    (gitlab--format-value value)))
+  (let ((date (gitlab--date-value value)))
+    (if (list-time-p date)
+        (list-value-text date)
+      date)))
 
 (defun gitlab--format-duration (value)
   "Return seconds VALUE as hours, minutes and seconds."

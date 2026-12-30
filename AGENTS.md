@@ -106,6 +106,10 @@ point record, the faces, the buttons, the text links, the navigation
 and the bookmark records.  The `gitlab-detail-map` generic turns a
 domain struct into an ordered detail map of list-mode values, and
 each resource family implements the method for its own struct.
+`gitlab--date-value` returns a `list-time` value for an ISO timestamp,
+and the table, detail and field renderers format through
+`list-format-time`; a stamped timestamp keeps the properties that the
+formatter returns.
 `gitlab-detail-mode` derives from `list-detail-mode`; the work item
 detail mode renders its map through `list-detail-render`, while merge
 request and pipeline keep their custom section inserters.  A resource
